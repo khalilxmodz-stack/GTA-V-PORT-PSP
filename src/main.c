@@ -39,6 +39,9 @@ int main(void)
     SceCtrlData pad;
     unsigned long long previous_time;
     float accumulator = 0.0f;
+    float fps_elapsed = 0.0f;
+    float displayed_fps = 0.0f;
+    unsigned int fps_frames = 0;
     const float fixed_step = 1.0f / 60.0f;
 
     setup_callbacks();
@@ -49,7 +52,6 @@ int main(void)
     camera_init(&camera);
     render_init();
 
-    /* Initialize the follow camera before the first visible frame. */
     memset(&pad, 0, sizeof(pad));
     pad.Lx = 128;
     pad.Ly = 128;
@@ -60,8 +62,8 @@ int main(void)
     for (;;) {
         unsigned long long current_time;
         float frame_time;
+        float simulation_time;
 
-        /* Get the newest controller state once per displayed frame. */
         sceCtrlPeekBufferPositive(&pad, 1);
         if (pad.Buttons & PSP_CTRL_START) break;
 
@@ -69,16 +71,26 @@ int main(void)
         frame_time = (float)(current_time - previous_time) / 1000000.0f;
         previous_time = current_time;
 
-        if (frame_time > 0.05f) frame_time = 0.05f;
         if (frame_time < 0.0f) frame_time = 0.0f;
+        fps_elapsed += frame_time;
+        ++fps_frames;
 
-        accumulator += frame_time;
+        if (fps_elapsed >= 0.5f) {
+            displayed_fps = (float)fps_frames / fps_elapsed;
+            fps_frames = 0;
+            fps_elapsed = 0.0f;
+        }
+
+        simulation_time = frame_time;
+        if (simulation_time > 0.05f) simulation_time = 0.05f;
+        accumulator += simulation_time;
+
         while (accumulator >= fixed_step) {
             player_update(&player, &camera, &pad, fixed_step);
             accumulator -= fixed_step;
         }
 
-        render_frame(&player, &camera);
+        render_frame(&player, &camera, displayed_fps);
     }
 
     render_shutdown();
