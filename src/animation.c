@@ -48,38 +48,49 @@ void animation_deform_vertices(const GtaVertex *source,
                                const Player *player)
 {
     const float phase = player->gait_phase;
-    const float blend = clampf(player->gait_blend, 0.0f, 1.0f);
-    const float run = clampf(player->sprint_blend, 0.0f, 1.0f);
-    const float leg_amplitude = (0.38f + 0.36f * run) * blend;
-    const float arm_amplitude = (0.25f + 0.27f * run) * blend;
-    const float body_bob = blend * fabsf(sinf(phase * 2.0f)) *
-                           (0.018f + 0.016f * run);
-    const float idle_breath = (1.0f - blend) *
+    const float gait = clampf(player->gait_blend, 0.0f, 1.0f);
+    const float run = clampf(player->run_blend, 0.0f, 1.0f);
+    const float sprint = clampf(player->sprint_blend, 0.0f, 1.0f);
+    const float air = clampf(player->air_blend, 0.0f, 1.0f);
+    const float land = clampf(player->landing_blend, 0.0f, 1.0f);
+    const float stride_amplitude = 0.20f * gait * (1.0f - run) * (1.0f - sprint) +
+                                   0.37f * gait * run * (1.0f - sprint) +
+                                   0.55f * gait * sprint;
+    const float arm_amplitude = 0.15f * gait * (1.0f - run) * (1.0f - sprint) +
+                                0.30f * gait * run * (1.0f - sprint) +
+                                0.43f * gait * sprint;
+    const float body_bob = gait * fabsf(sinf(phase * 2.0f)) *
+                           (0.010f + 0.020f * run + 0.030f * sprint);
+    const float idle_breath = (1.0f - gait) * (1.0f - air) *
                               sinf(player->animation_time * 1.7f) * 0.006f;
-    const float head_pitch = -sinf(phase) * 0.035f * blend;
-    RotationX leg[2], knee[2], ankle[2], arm[2], elbow[2];
-    RotationX head;
+    const float jump_tuck = air * (0.10f + 0.15f * clampf(player->air_time * 2.0f, 0.0f, 1.0f));
+    const float landing_crouch = land * 0.14f;
+    RotationX leg[2], knee[2], ankle[2], arm[2], elbow[2], head;
+    RotationX jump_leg[2], jump_arm[2];
     unsigned int side_index, i;
 
-    /* Build all virtual joint rotations once per frame, not once per vertex. */
+    /* Calculate virtual joint rotations once per frame. */
     for (side_index = 0; side_index < 2; ++side_index) {
         const float side_phase = phase + (side_index == 0 ? 0.0f : ANIM_PI);
         const float cycle = sinf(side_phase);
-        const float leg_angle = cycle * leg_amplitude;
-        const float knee_angle = fmaxf(0.0f, -cycle) *
-                                 (0.20f + 0.34f * run) * blend;
-        const float ankle_angle = cycle * -0.10f * blend;
-        const float arm_angle = -cycle * arm_amplitude;
-        const float elbow_angle = fmaxf(0.0f, cycle) *
-                                  (0.12f + 0.22f * run) * blend;
+        const float opposite_cycle = sinf(side_phase + ANIM_PI);
+        const float knee_flex = fmaxf(0.0f, -cycle) *
+                                (0.12f + 0.18f * run + 0.29f * sprint) * gait;
+        const float elbow_flex = fmaxf(0.0f, cycle) *
+                                 (0.12f + 0.13f * run + 0.22f * sprint) * gait;
 
-        leg[side_index] = make_rotation(leg_angle, 0.94f, 0.0f);
-        knee[side_index] = make_rotation(knee_angle, 0.49f, 0.0f);
-        ankle[side_index] = make_rotation(ankle_angle, 0.13f, 0.0f);
-        arm[side_index] = make_rotation(arm_angle, 1.43f, 0.0f);
-        elbow[side_index] = make_rotation(elbow_angle, 1.19f, 0.0f);
+        leg[side_index] = make_rotation(cycle * stride_amplitude, 0.94f, 0.0f);
+        knee[side_index] = make_rotation(knee_flex, 0.49f, 0.0f);
+        ankle[side_index] = make_rotation(-cycle * 0.10f * gait, 0.13f, 0.0f);
+        arm[side_index] = make_rotation(-cycle * arm_amplitude, 1.43f, 0.0f);
+        elbow[side_index] = make_rotation(elbow_flex, 1.19f, 0.0f);
+        jump_leg[side_index] = make_rotation(jump_tuck * (0.70f + 0.15f * opposite_cycle),
+                                             0.94f, 0.0f);
+        jump_arm[side_index] = make_rotation((side_index == 0 ? -1.0f : 1.0f) *
+                                             (0.10f + 0.08f * air), 1.43f, 0.0f);
     }
-    head = make_rotation(head_pitch, 1.57f, 0.0f);
+    head = make_rotation(-sinf(phase) * 0.025f * gait - 0.04f * land,
+                         1.57f, 0.0f);
 
     for (i = 0; i < vertex_count; ++i) {
         const GtaVertex *src = &source[i];
@@ -94,38 +105,64 @@ void animation_deform_vertices(const GtaVertex *source,
 
         *dst = *src;
 
-        leg_weight = smoothstep(0.018f, 0.075f, lateral) *
-                     (1.0f - smoothstep(0.78f, 0.99f, original_y));
+        /* Legs: hip swing, knee flex and small ankle follow-through. */
+        leg_weight = smoothstep(0.025f, 0.095f, lateral) *
+                     (1.0f - smoothstep(0.76f, 0.96f, original_y));
         if (leg_weight > 0.001f) {
+            float walking_y, walking_z;
             apply_rotation(&y, &out_z, &leg[side]);
-            if (original_y < 0.53f)
+            if (original_y < 0.55f)
                 apply_rotation(&y, &out_z, &knee[side]);
             if (original_y < 0.18f)
                 apply_rotation(&y, &out_z, &ankle[side]);
 
+            walking_y = y;
+            walking_z = out_z;
+            y = original_y + (walking_y - original_y) * (1.0f - air);
+            out_z = z + (walking_z - z) * (1.0f - air);
+
+            {
+                float jump_y = original_y;
+                float jump_z = z;
+                apply_rotation(&jump_y, &jump_z, &jump_leg[side]);
+                y += (jump_y - original_y) * air;
+                out_z += (jump_z - z) * air;
+            }
+
+            /* Land with bent knees and a small body compression. */
+            y -= landing_crouch * smoothstep(0.08f, 0.82f, original_y) *
+                 (1.0f - smoothstep(0.82f, 0.98f, original_y));
             dst->y = original_y + (y - original_y) * leg_weight;
             dst->z = z + (out_z - z) * leg_weight;
         }
 
-        arm_weight = smoothstep(0.12f, 0.25f, lateral) *
-                     smoothstep(0.91f, 1.04f, original_y) *
-                     (1.0f - smoothstep(1.56f, 1.72f, original_y));
+        /* Arms use their own opposite swing and elbow bend. */
+        arm_weight = smoothstep(0.11f, 0.24f, lateral) *
+                     smoothstep(0.90f, 1.04f, original_y) *
+                     (1.0f - smoothstep(1.55f, 1.72f, original_y));
         if (arm_weight > 0.001f) {
-            float arm_y = original_y;
-            float arm_z = z;
+            float swing_y = original_y;
+            float swing_z = z;
+            float jump_y = original_y;
+            float jump_z = z;
 
-            apply_rotation(&arm_y, &arm_z, &arm[side]);
-            if (original_y < 1.27f)
-                apply_rotation(&arm_y, &arm_z, &elbow[side]);
+            apply_rotation(&swing_y, &swing_z, &arm[side]);
+            if (original_y < 1.28f)
+                apply_rotation(&swing_y, &swing_z, &elbow[side]);
 
-            dst->y += (arm_y - original_y) * arm_weight;
-            dst->z += (arm_z - z) * arm_weight;
+            apply_rotation(&jump_y, &jump_z, &jump_arm[side]);
+            dst->y += ((swing_y - original_y) * (1.0f - air) +
+                       (jump_y - original_y) * air) * arm_weight;
+            dst->z += ((swing_z - z) * (1.0f - air) +
+                       (jump_z - z) * air) * arm_weight;
+            dst->y += landing_crouch * 0.16f * arm_weight;
         }
 
-        /* Torso bounce and subtle head counter-motion; feet stay near ground. */
+        /* Torso compression, head counter-motion and subtle idle breathing. */
         if (original_y > 0.70f) {
             const float torso_weight = smoothstep(0.70f, 0.94f, original_y);
             dst->y += (body_bob + idle_breath) * torso_weight;
+            dst->y -= landing_crouch * 0.28f * torso_weight;
         }
         if (original_y > 1.60f) {
             float head_y = dst->y;

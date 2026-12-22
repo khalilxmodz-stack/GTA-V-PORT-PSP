@@ -88,9 +88,9 @@ static void draw_trevor(const Player *player)
         sceGumTranslate(&translation);
         sceGumRotateY(player->yaw);
         if (!player->grounded) {
-            scale.y = 1.018f;
-            scale.x = 0.992f;
-            scale.z = 0.992f;
+            scale.y = 1.012f;
+            scale.x = 0.996f;
+            scale.z = 0.996f;
         }
         sceGumScale(&scale);
     }

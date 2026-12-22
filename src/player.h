@@ -3,17 +3,40 @@
 
 #include <pspctrl.h>
 
+typedef enum {
+    PLAYER_STATE_IDLE = 0,
+    PLAYER_STATE_WALK,
+    PLAYER_STATE_RUN,
+    PLAYER_STATE_SPRINT,
+    PLAYER_STATE_JUMP_RISE,
+    PLAYER_STATE_JUMP_FALL,
+    PLAYER_STATE_LAND
+} PlayerMotionState;
+
 typedef struct {
-    float x, y, z;
+    float radius;
+    float height;
+} CapsuleCollider;
+
+typedef struct {
+    float x, y, z;       /* Position is the centre of the feet. */
     float vx, vy, vz;
     float yaw;
     float animation_time;
     float gait_phase;
     float gait_blend;
+    float run_blend;
     float sprint_blend;
+    float air_blend;
+    float landing_blend;
+    float jump_buffer_time;
+    float coyote_time;
+    float landing_timer;
+    float air_time;
     unsigned int previous_buttons;
     int grounded;
-    int movement_state; /* 0 idle, 1 walk, 2 run, 3 airborne */
+    PlayerMotionState movement_state;
+    CapsuleCollider capsule;
 } Player;
 
 typedef struct {
