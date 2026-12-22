@@ -100,13 +100,13 @@ static void setup_directional_light(void)
 {
     ScePspFVector3 direction = {-0.35f, -1.0f, -0.28f};
 
-    sceGuLight(0, GU_LIGHT_DIRECTION, GU_DIRECTIONAL, &direction);
+    sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE_AND_SPECULAR, &direction);
     sceGuLightColor(0, GU_LIGHT_DIFFUSE, GU_COLOR(0.95f, 0.88f, 0.78f, 1.0f));
     sceGuAmbient(GU_COLOR(0.42f, 0.46f, 0.54f, 1.0f));
     sceGuColorMaterial(GU_DIFFUSE | GU_AMBIENT);
+    sceGuLightMode(GU_SINGLE_COLOR);
     sceGuEnable(GU_LIGHTING);
     sceGuEnable(GU_LIGHT0);
-    sceGuEnable(GU_COLOR_MATERIAL);
 }
 
 static void draw_contact_shadow(const Player *player)
