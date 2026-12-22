@@ -18,7 +18,7 @@ MODEL_HEADERS = src/generated_trevor.h src/generated_vehicle.h src/generated_npc
 RUNTIME_HEADER = src/runtime_assets.h
 
 src/generated_trevor.h: models/trevor_gta_5.glb tools/convert_glb.py
-	python3 tools/convert_glb.py --input $< --output $@ --prefix trevor --max-texture 128 --triangle-ratio 0.40 --target-triangles 6000
+	python3 tools/convert_glb.py --input $< --output $@ --prefix trevor --max-texture 128 --triangle-ratio 0.40 --target-triangles 3000
 
 src/generated_vehicle.h: models/albany_alpha.glb tools/convert_glb.py
 	python3 tools/convert_glb.py --input $< --output $@ --prefix vehicle --max-texture 96 --triangle-ratio 0.40 --target-triangles 2300
@@ -27,7 +27,7 @@ src/generated_npc.h: models/npc.glb tools/convert_glb.py
 	python3 tools/convert_glb.py --input $< --output $@ --prefix npc --max-texture 64 --triangle-ratio 0.35 --target-triangles 700
 
 src/generated_weapon.h: models/ak47.glb tools/convert_glb.py
-	python3 tools/convert_glb.py --input $< --output $@ --prefix weapon --max-texture 64 --triangle-ratio 0.35 --target-triangles 300
+	python3 tools/convert_glb.py --input $< --output $@ --prefix weapon --max-texture 64 --triangle-ratio 0.35 --target-triangles 600
 
 $(RUNTIME_HEADER): models/skybox.jpeg models/ak-47.mp3 models/footsteps.mp3 tools/prepare_runtime_assets.py
 	python3 tools/prepare_runtime_assets.py --skybox models/skybox.jpeg --gun models/ak-47.mp3 --footsteps models/footsteps.mp3 --output $@
