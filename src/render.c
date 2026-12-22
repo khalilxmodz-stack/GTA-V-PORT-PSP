@@ -128,11 +128,11 @@ static void allocate_animation_buffers(void)
     unsigned int i;
     memset(animated_mesh_vertices,0,sizeof(animated_mesh_vertices));
 
-    for (i = 0; i < GTA_MESH_COUNT; ++i) {
+    for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
         const size_t bytes = sizeof(GtaVertex) * trevor_meshes[i].vertex_count;
         animated_mesh_vertices[i] = (GtaVertex *)memalign(16,bytes);
         if (animated_mesh_vertices[i] != 0) {
-            memcpy(animated_mesh_vertices[i],gta_meshes[i].vertices,bytes);
+            memcpy(animated_mesh_vertices[i],trevor_meshes[i].vertices,bytes);
             sceKernelDcacheWritebackRange(animated_mesh_vertices[i],bytes);
         }
     }
@@ -142,7 +142,7 @@ static void allocate_animation_buffers(void)
 static void release_animation_buffers(void)
 {
     unsigned int i;
-    for (i = 0; i < GTA_MESH_COUNT; ++i) {
+    for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
         if (animated_mesh_vertices[i] != 0) {
             free(animated_mesh_vertices[i]);
             animated_mesh_vertices[i] = 0;
@@ -159,8 +159,8 @@ static void update_animated_meshes(const Player *player, float fps)
     if (last_animation_time >= 0.0f && elapsed >= 0.0f && elapsed < interval)
         return;
 
-    for (i = 0; i < GTA_MESH_COUNT; ++i) {
-        const GtaMesh *mesh = &gta_meshes[i];
+    for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
+        const GtaMesh *mesh = &trevor_meshes[i];
         GtaVertex *animated = animated_mesh_vertices[i];
         if (animated == 0) continue;
         animation_deform_vertices(mesh->vertices,animated,mesh->vertex_count,player);
@@ -196,11 +196,11 @@ static void draw_trevor(const Player *player, float fps)
     sceGuTexFilter(GU_NEAREST,GU_NEAREST);
     sceGuTexWrap(GU_REPEAT,GU_REPEAT);
     sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGB);
-    sceGuColor(tint);
+    sceGuColor(0xFFFFFFFF);
     sceGuEnable(GU_LIGHTING);
 
-    for (i = 0; i < GTA_MESH_COUNT; ++i) {
-        const GtaMesh *mesh = &gta_meshes[i];
+    for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
+        const GtaMesh *mesh = &trevor_meshes[i];
         const GtaVertex *draw_vertices = mesh->vertices;
         GtaVertex *animated = animated_mesh_vertices[i];
         if (animated != 0) draw_vertices = animated;
@@ -258,7 +258,7 @@ static void draw_static_model(const GtaMesh *meshes, unsigned int mesh_count,
     sceGuTexFilter(GU_NEAREST, GU_NEAREST);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
-    sceGuColor(0xFFFFFFFF);
+    sceGuColor(tint);
 
     for (i = 0; i < mesh_count; ++i) {
         const GtaMesh *mesh = &meshes[i];
@@ -366,7 +366,6 @@ static void draw_game_world(const Player *player, const GameState *game)
         const GameNpc *npc = &game->npcs[i];
         float npc_y = 0.0f;
         float npc_pitch = 0.0f;
-        float npc_scale = 1.0f;
         if (!npc->alive) {
             npc_y = 0.035f;
             npc_pitch = 1.48f;
@@ -381,7 +380,7 @@ static void draw_game_world(const Player *player, const GameState *game)
                           player->x + right_x * 0.22f + forward_x * 0.18f,
                           player->y + 1.18f,
                           player->z + right_z * 0.22f + forward_z * 0.18f,
-                          yaw, 0.0f, 0.48f, GU_COLOR(0.24f, 0.25f, 0.27f, 1.0f));
+                          yaw - 1.57079632679f, 0.0f, 0.78f, GU_COLOR(0.24f, 0.25f, 0.27f, 1.0f));
     }
 }
 
