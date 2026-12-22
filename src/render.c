@@ -36,7 +36,7 @@ static void draw_test_floor(void)
 }
 static void draw_trevor(const Player *player)
 {
-    int i;
+    unsigned int i;
     float bob = 0.0f, lean = 0.0f;
     ScePspFVector3 translation;
     ScePspFVector3 scale = {1.0f, 1.0f, 1.0f};
