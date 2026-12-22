@@ -1,66 +1,64 @@
-# GTA V PORT PSP — Trevor Character & Physics Test
+# GTA V PORT PSP — Driving, Aiming & Combat Prototype
 
-A lightweight PSP Homebrew prototype focused on Trevor's third-person movement, procedural character animation, and a stable large test ground. Built with PSPSDK and the GU/GUM renderer.
+A lightweight PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. The current test scene uses one large flat ground plane, Trevor, one drivable Albany car, three NPC targets, an AK-47, and a supplied skybox.
 
-## Test environment
+## Gameplay
 
-- One large, flat ground plane that follows the player, so its edges never enter the camera view.
-- No streamed sectors, city buildings, roads, streetlights, or world collision loops.
-- Stable ground support at Y = 0, independent of rendering or sector updates.
-- Simple low-cost contact shadow under the player.
-- Blue clear sky and a compact FPS overlay.
-
-## Character movement
-
-- Camera-relative analog and D-pad movement.
-- Smooth acceleration, deceleration, turning, and momentum.
-- Walk, run, sprint, jump, variable jump height, coyote time, jump buffering, and landing recovery.
-- Third-person follow camera with eased yaw, pitch, distance, and sprint FOV changes.
-- Capsule-style ground support on the flat plane.
-
-## Procedural animation
-
-The supplied Trevor GLB is a static mesh without a skeleton or animation clips. The prototype therefore uses procedural vertex deformation rather than a true GTA V skeletal animation system.
-
-- Idle breathing and subtle head motion.
-- Walk/run/sprint stride blending with knee flex, ankle follow-through, and foot lift.
-- Arm swing with elbow and wrist motion.
-- Additional hand-region flex to make relaxed and running hand poses more readable.
-- Forward body lean at higher speeds, jump pose, and landing compression.
-- Triangle normals are rebuilt after deformation to preserve directional shading.
-
-This is a GTA-inspired approximation for the PSP prototype, not a port of Rockstar's proprietary GTA V animation or physics engine. Exact GTA V animation clips, Euphoria behavior, and full vehicle/ragdoll physics are not included.
-
-## Performance
-
-- No city geometry generation, sector streaming, building visibility tests, or building collision checks.
-- A single six-vertex ground draw call.
-- Animation buffers are allocated once and reused.
-- Vertex deformation is throttled according to measured FPS to balance movement quality and CPU cost.
+- Third-person movement remains available on foot: walk, run, sprint, jump, and smooth camera follow.
+- Enter or leave the car with **Triangle** when close to it.
+- Drive with the analog stick: up accelerates, down brakes/reverses, left/right steer. **Circle** applies a stronger handbrake.
+- Hold **L** to aim. While aiming, use D-pad left/right to rotate the aim direction and **R** to fire the AK-47 automatically.
+- NPCs have health; repeated hits make them fall and remain on the ground. Three hits are normally enough to defeat one.
+- Footstep and AK-47 MP3 files are converted at build time into short mono PCM samples for the PSP audio output.
 
 ## Controls
 
-| PSP input | Action |
-|---|---|
-| Analog / D-pad | Move |
-| Circle | Run |
-| Square | Sprint |
-| Cross | Jump |
-| L / R trigger | Orbit camera |
-| Hold Select + D-pad up/down | Look up/down |
-| Select + Square | Zoom camera closer |
-| Triangle | Reset player |
-| Start | Exit |
+| PSP input | On foot | In vehicle |
+|---|---|---|
+| Analog stick | Move | Steer / accelerate / brake |
+| Circle | Run | Handbrake |
+| Square | Sprint | — |
+| Cross | Jump | — |
+| L (hold) | Aim | — |
+| R (hold while aiming) | Fire AK-47 | — |
+| D-pad left/right while aiming | Turn aim | — |
+| Triangle near car | Enter / exit | Exit |
+| L / R when not aiming | Orbit camera | — |
+| Select + D-pad up/down | Look up/down | — |
+| Select + Square | Zoom camera | — |
+| Start | Exit | Exit |
 
-## Run on PPSSPP
+## Model and performance budgets
 
-Place EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP. This is a PSP Homebrew application, not a disc ISO.
+The build converts the supplied GLB models into PSP-friendly vertex arrays and RGB565 textures. Each asset has its own cap, with the repeated NPC geometry counted for every visible NPC:
+
+| Asset | Triangle cap in scene |
+|---|---:|
+| Trevor | 3,000 |
+| Albany car | 2,300 |
+| NPC model × 3 | 2,100 |
+| AK-47 | 300 |
+| **Maximum combined budget** | **7,700** |
+
+A model that contains fewer triangles than its cap is kept at its lower source count; the converter does not add geometry. Texture dimensions are reduced to 64–128 pixels per side. The skybox is reduced to 128×64 RGB565.
+
+## Implementation notes and limits
+
+- Driving currently uses an arcade-style velocity, acceleration, braking, steering, and follow-camera model on the flat test plane. It is not a full GTA V vehicle simulation and does not yet include wheel suspension or deformable collision.
+- The current GLB assets are static meshes. NPC defeat uses a simple fall pose, not skeletal or Euphoria ragdoll physics.
+- Aiming and firing use a camera-aligned ray test against the three NPC hit volumes.
+- The project uses the supplied sounds and models; it does not contain Rockstar's proprietary GTA V game code or animation systems.
 
 ## Build
 
-Use the pspdev/pspdev container with PSPSDK. Run make clean then make. GitHub Actions publishes EBOOT.PBP and GTA5PORT.elf.
+The GitHub Actions build uses the `pspdev/pspdev` container plus Python, Pillow, and FFmpeg. It:
+1. Converts the four GLB files into separately prefixed C model headers.
+2. Converts the skybox JPEG to RGB565 and the two MP3 files to mono PCM C arrays.
+3. Compiles and links `EBOOT.PBP` and `GTA5PORT.elf`.
+
+Place `EBOOT.PBP` at `PSP/GAME/GTAVPORT/EBOOT.PBP` in PPSSPP or on a PSP memory stick. This is a Homebrew PBP, not a disc ISO.
 
 ## Model attribution
 
-The Trevor model is attributed in its GLB metadata to Guestfvx0008 (Sketchfab: Trevoncuz2.0), CC BY 4.0:
+The Trevor model metadata attributes the source to Guestfvx0008 (Sketchfab: Trevoncuz2.0), CC BY 4.0:
 https://sketchfab.com/3d-models/trevor-gta-5-6ee8293840564af6980b955a740aec51

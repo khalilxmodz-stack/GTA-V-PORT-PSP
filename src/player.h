@@ -35,6 +35,7 @@ typedef struct {
     float air_time;
     unsigned int previous_buttons;
     int grounded;
+    int aiming;
     PlayerMotionState movement_state;
     CapsuleCollider capsule;
 } Player;

@@ -1,0 +1,265 @@
+#include "game.h"
+
+#include <math.h>
+#include <string.h>
+#include <pspctrl.h>
+#include "game_audio.h"
+
+#define GAME_PI 3.14159265358979323846f
+#define GAME_TAU (GAME_PI * 2.0f)
+#define GAME_SHOT_RANGE 48.0f
+#define GAME_NPC_HIT_RADIUS 0.72f
+#define GAME_BULLET_DAMAGE 34.0f
+
+static float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static float approach(float current, float target, float rate, float dt)
+{
+    return current + (target - current) * (1.0f - expf(-rate * dt));
+}
+
+static float angle_delta(float from, float to)
+{
+    float d = to - from;
+    while (d > GAME_PI) d -= GAME_TAU;
+    while (d < -GAME_PI) d += GAME_TAU;
+    return d;
+}
+
+static float dead_zone(float value)
+{
+    float magnitude = fabsf(value);
+    if (magnitude < 0.18f) return 0.0f;
+    magnitude = (magnitude - 0.18f) / 0.82f;
+    return value < 0.0f ? -magnitude : magnitude;
+}
+
+void gameplay_init(GameState *game)
+{
+    memset(game, 0, sizeof(*game));
+    game->vehicle.x = 4.6f;
+    game->vehicle.z = 3.2f;
+    game->vehicle.yaw = 0.0f;
+
+    game->npcs[0] = (GameNpc){0.0f, 15.5f, 0.0f, 100.0f, 0.0f, 1};
+    game->npcs[1] = (GameNpc){-4.3f, 18.0f, 0.10f, 100.0f, 0.0f, 1};
+    game->npcs[2] = (GameNpc){4.2f, 19.0f, -0.10f, 100.0f, 0.0f, 1};
+    game->fire_cooldown = 0.0f;
+    game->step_timer = 0.15f;
+    game->aiming = 0;
+    game->kills = 0;
+    game->previous_buttons = 0;
+    game_audio_init();
+}
+
+static void enter_vehicle(GameState *game, Player *player, GameCamera *camera)
+{
+    game->vehicle.occupied = 1;
+    game->vehicle.speed = 0.0f;
+    player->x = game->vehicle.x;
+    player->z = game->vehicle.z;
+    player->y = 0.0f;
+    player->vx = player->vy = player->vz = 0.0f;
+    player->aiming = 0;
+    camera->target_yaw = game->vehicle.yaw;
+    camera->target_distance = 8.0f;
+    camera->height = 2.5f;
+    camera->shoulder_offset = 0.0f;
+}
+
+static void exit_vehicle(GameState *game, Player *player, GameCamera *camera)
+{
+    const float side = 1.55f;
+    game->vehicle.occupied = 0;
+    player->x = game->vehicle.x + cosf(game->vehicle.yaw) * side;
+    player->z = game->vehicle.z - sinf(game->vehicle.yaw) * side;
+    player->y = 0.0f;
+    player->vx = player->vy = player->vz = 0.0f;
+    player->yaw = game->vehicle.yaw;
+    player->grounded = 1;
+    player->previous_buttons = 0;
+    camera->target_yaw = player->yaw;
+    camera->height = 1.78f;
+    camera->shoulder_offset = 0.34f;
+    camera->target_distance = 4.65f;
+}
+
+static void update_vehicle(GameState *game, Player *player,
+                           GameCamera *camera, const SceCtrlData *pad, float dt)
+{
+    GameVehicle *car = &game->vehicle;
+    float throttle = dead_zone((128.0f - (float)pad->Ly) / 127.0f);
+    float steer = dead_zone((128.0f - (float)pad->Lx) / 127.0f);
+    float target_speed;
+    float acceleration;
+
+    if (pad->Buttons & PSP_CTRL_UP) throttle = 1.0f;
+    if (pad->Buttons & PSP_CTRL_DOWN) throttle = -1.0f;
+    if (pad->Buttons & PSP_CTRL_LEFT) steer = 1.0f;
+    if (pad->Buttons & PSP_CTRL_RIGHT) steer = -1.0f;
+
+    target_speed = throttle >= 0.0f ? throttle * 16.0f : throttle * 6.0f;
+    acceleration = throttle < 0.0f && car->speed > 0.5f ? 25.0f : 10.5f;
+    if (pad->Buttons & PSP_CTRL_CIRCLE) {
+        target_speed = 0.0f;
+        acceleration = 27.0f;
+    }
+    car->speed = approach(car->speed, target_speed,
+                          acceleration / fmaxf(2.0f, fabsf(car->speed) + 2.0f), dt);
+    if (fabsf(car->speed) < 0.035f && fabsf(throttle) < 0.05f)
+        car->speed = 0.0f;
+
+    {
+        const float steering_scale = 0.26f + 0.55f * clampf(fabsf(car->speed) / 12.0f, 0.0f, 1.0f);
+        const float reverse_sign = car->speed >= 0.0f ? 1.0f : -1.0f;
+        car->yaw += steer * steering_scale * reverse_sign * dt;
+    }
+
+    car->x += sinf(car->yaw) * car->speed * dt;
+    car->z += cosf(car->yaw) * car->speed * dt;
+
+    player->x = car->x;
+    player->z = car->z;
+    player->y = 0.0f;
+    player->yaw = car->yaw;
+    player->vx = sinf(car->yaw) * car->speed;
+    player->vz = cosf(car->yaw) * car->speed;
+    player->grounded = 1;
+    player->gait_phase += fabsf(car->speed) * dt;
+    player->animation_time += dt;
+
+    camera->target_yaw = car->yaw;
+    camera->target_distance = 8.0f + clampf(fabsf(car->speed) * 0.08f, 0.0f, 1.5f);
+    camera->target_pitch = 0.10f;
+    camera->yaw += angle_delta(camera->yaw, camera->target_yaw) * (1.0f - expf(-5.0f * dt));
+    camera->pitch = approach(camera->pitch, camera->target_pitch, 4.0f, dt);
+    camera->distance = approach(camera->distance, camera->target_distance, 3.5f, dt);
+    {
+        const float sy = sinf(camera->yaw);
+        const float cy = cosf(camera->yaw);
+        const float ex = car->x + sy * camera->distance;
+        const float ey = 2.3f + sinf(camera->pitch) * camera->distance;
+        const float ez = car->z - cy * camera->distance;
+        camera->position_x = approach(camera->position_x, ex, 7.0f, dt);
+        camera->position_y = approach(camera->position_y, ey, 7.0f, dt);
+        camera->position_z = approach(camera->position_z, ez, 7.0f, dt);
+        camera->initialized = 1;
+    }
+}
+
+static void update_shooting(GameState *game, const Player *player,
+                            const GameCamera *camera, const SceCtrlData *pad,
+                            float dt)
+{
+    float dir_x, dir_y, dir_z;
+    float origin_x, origin_y, origin_z;
+    float best_t = GAME_SHOT_RANGE + 1.0f;
+    int hit = -1;
+    int i;
+
+    game->fire_cooldown = fmaxf(0.0f, game->fire_cooldown - dt);
+    game->muzzle_flash_time = fmaxf(0.0f, game->muzzle_flash_time - dt);
+    if (!game->aiming || !(pad->Buttons & PSP_CTRL_RTRIGGER) ||
+        game->fire_cooldown > 0.0f)
+        return;
+
+    game->fire_cooldown = 0.115f;
+    game->muzzle_flash_time = 0.055f;
+    game_audio_play_gun();
+
+    dir_x = sinf(camera->yaw) * cosf(camera->pitch);
+    dir_y = -(0.075f + camera->pitch - 0.08f);
+    dir_z = cosf(camera->yaw) * cosf(camera->pitch);
+    origin_x = camera->position_x;
+    origin_y = camera->position_y;
+    origin_z = camera->position_z;
+
+    for (i = 0; i < GAME_NPC_COUNT; ++i) {
+        const GameNpc *npc = &game->npcs[i];
+        const float dx = npc->x - origin_x;
+        const float dy = 0.95f - origin_y;
+        const float dz = npc->z - origin_z;
+        const float t = dx * dir_x + dy * dir_y + dz * dir_z;
+        float px, py, pz, distance_sq;
+
+        if (!npc->alive || t <= 0.0f || t >= best_t || t > GAME_SHOT_RANGE)
+            continue;
+        px = origin_x + dir_x * t;
+        py = origin_y + dir_y * t;
+        pz = origin_z + dir_z * t;
+        distance_sq = (npc->x - px) * (npc->x - px) +
+                      (0.95f - py) * (0.95f - py) +
+                      (npc->z - pz) * (npc->z - pz);
+        if (distance_sq <= GAME_NPC_HIT_RADIUS * GAME_NPC_HIT_RADIUS) {
+            best_t = t;
+            hit = i;
+        }
+    }
+
+    if (hit >= 0) {
+        GameNpc *npc = &game->npcs[hit];
+        npc->health -= GAME_BULLET_DAMAGE;
+        if (npc->health <= 0.0f) {
+            npc->health = 0.0f;
+            npc->alive = 0;
+            npc->death_time = 0.0f;
+            ++game->kills;
+        }
+    }
+}
+
+void gameplay_update(GameState *game, Player *player, GameCamera *camera,
+                     const SceCtrlData *pad, float dt)
+{
+    const unsigned int pressed = pad->Buttons & ~game->previous_buttons;
+    float speed;
+
+    if (dt < 0.0f) dt = 0.0f;
+    if (dt > 0.05f) dt = 0.05f;
+
+    if (pressed & PSP_CTRL_TRIANGLE) {
+        if (game->vehicle.occupied) {
+            exit_vehicle(game, player, camera);
+        } else {
+            const float dx = player->x - game->vehicle.x;
+            const float dz = player->z - game->vehicle.z;
+            if (dx * dx + dz * dz <= 2.75f * 2.75f)
+                enter_vehicle(game, player, camera);
+        }
+    }
+
+    if (game->vehicle.occupied) {
+        game->aiming = 0;
+        player->aiming = 0;
+        update_vehicle(game, player, camera, pad, dt);
+        player->previous_buttons = pad->Buttons;
+    } else {
+        game->aiming = (pad->Buttons & PSP_CTRL_LTRIGGER) != 0;
+        player->aiming = game->aiming;
+        player_update(player, camera, pad, dt);
+
+        speed = sqrtf(player->vx * player->vx + player->vz * player->vz);
+        if (player->grounded && speed > 0.65f) {
+            game->step_timer -= dt;
+            if (game->step_timer <= 0.0f) {
+                game_audio_play_footstep();
+                game->step_timer = player->movement_state == PLAYER_STATE_SPRINT ? 0.28f :
+                                   (player->movement_state == PLAYER_STATE_RUN ? 0.34f : 0.46f);
+            }
+        } else {
+            game->step_timer = 0.08f;
+        }
+        update_shooting(game, player, camera, pad, dt);
+    }
+
+    {
+        int i;
+        for (i = 0; i < GAME_NPC_COUNT; ++i)
+            if (!game->npcs[i].alive)
+                game->npcs[i].death_time += dt;
+    }
+    game->previous_buttons = pad->Buttons;
+}

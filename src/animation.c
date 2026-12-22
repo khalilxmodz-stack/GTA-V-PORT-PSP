@@ -53,6 +53,7 @@ void animation_deform_vertices(const GtaVertex *source,
     const float sprint = clampf(player->sprint_blend, 0.0f, 1.0f);
     const float air = clampf(player->air_blend, 0.0f, 1.0f);
     const float land = clampf(player->landing_blend, 0.0f, 1.0f);
+    const float aim = player->aiming ? 1.0f : 0.0f;
     const float stride_amplitude = 0.20f * gait * (1.0f - run) * (1.0f - sprint) +
                                    0.37f * gait * run * (1.0f - sprint) +
                                    0.55f * gait * sprint;
@@ -84,10 +85,10 @@ void animation_deform_vertices(const GtaVertex *source,
         leg[side_index] = make_rotation(cycle * stride_amplitude, 0.94f, 0.0f);
         knee[side_index] = make_rotation(knee_flex, 0.49f, 0.0f);
         ankle[side_index] = make_rotation(-cycle * 0.10f * gait, 0.13f, 0.0f);
-        arm[side_index] = make_rotation(-cycle * arm_amplitude, 1.43f, 0.0f);
-        elbow[side_index] = make_rotation(elbow_flex, 1.19f, 0.0f);
+        arm[side_index] = make_rotation(-cycle * arm_amplitude * (1.0f - aim) + (side_index == 0 ? 0.47f : 0.56f) * aim, 1.43f, 0.0f);
+        elbow[side_index] = make_rotation(elbow_flex * (1.0f - aim) - 0.32f * aim, 1.19f, 0.0f);
         wrist[side_index] = make_rotation(
-            -cycle * (0.055f + 0.055f * run + 0.075f * sprint) * gait +
+            -cycle * (0.055f + 0.055f * run + 0.075f * sprint) * gait * (1.0f - aim) +
             sinf(player->animation_time * 1.9f + side_phase) *
             (0.018f + 0.012f * (1.0f - gait)),
             0.98f, 0.0f);
@@ -99,7 +100,7 @@ void animation_deform_vertices(const GtaVertex *source,
     head = make_rotation(-sinf(phase) * 0.025f * gait - 0.04f * land,
                          1.57f, 0.0f);
     torso_lean_rotation = make_rotation(
-        gait * (0.025f + 0.045f * run + 0.075f * sprint) +
+        gait * (0.025f + 0.045f * run + 0.075f * sprint) + 0.018f * aim +
         air * (player->vy > 0.0f ? 0.035f : -0.025f),
         0.98f, 0.0f);
 
@@ -166,7 +167,7 @@ void animation_deform_vertices(const GtaVertex *source,
             float jump_z = z;
             const float hand_curl = clampf(
                 0.12f * run + 0.24f * sprint + 0.16f * air +
-                0.035f * fabsf(cycle) * gait, 0.0f, 0.55f);
+                0.035f * fabsf(cycle) * gait + 0.16f * aim, 0.0f, 0.55f);
 
             apply_rotation(&swing_y, &swing_z, &arm[side]);
             if (original_y < 1.28f)

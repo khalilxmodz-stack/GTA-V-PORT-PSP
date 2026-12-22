@@ -4,6 +4,8 @@
 
 #include "player.h"
 #include "render.h"
+#include "game.h"
+#include "game_audio.h"
 
 PSP_MODULE_INFO("GTA V PORT PSP", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -36,6 +38,7 @@ int main(void)
 {
     Player player;
     GameCamera camera;
+    GameState game;
     SceCtrlData pad;
     unsigned long long previous_time;
     float accumulator = 0.0f;
@@ -50,12 +53,13 @@ int main(void)
 
     player_init(&player);
     camera_init(&camera);
+    gameplay_init(&game);
     render_init();
 
     memset(&pad, 0, sizeof(pad));
     pad.Lx = 128;
     pad.Ly = 128;
-    player_update(&player, &camera, &pad, fixed_step);
+    gameplay_update(&game, &player, &camera, &pad, fixed_step);
 
     previous_time = sceKernelGetSystemTimeWide();
 
@@ -86,14 +90,15 @@ int main(void)
         accumulator += simulation_time;
 
         while (accumulator >= fixed_step) {
-            player_update(&player, &camera, &pad, fixed_step);
+            gameplay_update(&game, &player, &camera, &pad, fixed_step);
             accumulator -= fixed_step;
         }
 
-        render_frame(&player, &camera, displayed_fps);
+        render_frame(&player, &camera, &game, displayed_fps);
     }
 
     render_shutdown();
+    game_audio_shutdown();
     sceKernelExitGame();
     return 0;
 }

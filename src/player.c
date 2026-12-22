@@ -117,24 +117,32 @@ static void update_camera(Player *player, GameCamera *camera,
     float desired_x, desired_y, desired_z;
     float sin_yaw, cos_yaw;
 
-    if (buttons & PSP_CTRL_LTRIGGER)
-        camera->target_yaw += 1.85f * dt;
-    if (buttons & PSP_CTRL_RTRIGGER)
-        camera->target_yaw -= 1.85f * dt;
+    if (player->aiming) {
+        if (buttons & PSP_CTRL_LEFT) camera->target_yaw += 1.55f * dt;
+        if (buttons & PSP_CTRL_RIGHT) camera->target_yaw -= 1.55f * dt;
+    } else {
+        if (buttons & PSP_CTRL_LTRIGGER)
+            camera->target_yaw += 1.85f * dt;
+        if (buttons & PSP_CTRL_RTRIGGER)
+            camera->target_yaw -= 1.85f * dt;
+    }
 
     if (buttons & PSP_CTRL_SELECT) {
         if (buttons & PSP_CTRL_UP) camera->target_pitch -= 0.65f * dt;
         if (buttons & PSP_CTRL_DOWN) camera->target_pitch += 0.65f * dt;
-    } else if (!(buttons & (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) && speed > 0.70f) {
+    } else if (!player->aiming &&
+               !(buttons & (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER)) &&
+               speed > 0.70f) {
         camera->target_yaw += angle_delta(camera->target_yaw, player->yaw) *
                               (1.0f - expf(-1.35f * dt));
     }
 
     camera->target_pitch = clampf(camera->target_pitch, -0.18f, 0.48f);
-    /* SELECT + SQUARE is camera zoom; SQUARE alone is sprint. */
-    camera->target_distance = ((buttons & PSP_CTRL_SELECT) &&
-                              (buttons & PSP_CTRL_SQUARE)) ? 3.25f :
-                              (player->movement_state == PLAYER_STATE_SPRINT ? 5.05f : 4.65f);
+    /* Aim tightens the shoulder camera; SELECT + SQUARE remains the manual zoom. */
+    camera->target_distance = player->aiming ? 2.75f :
+                              (((buttons & PSP_CTRL_SELECT) &&
+                                (buttons & PSP_CTRL_SQUARE)) ? 3.25f :
+                               (player->movement_state == PLAYER_STATE_SPRINT ? 5.05f : 4.65f));
 
     camera->yaw += angle_delta(camera->yaw, camera->target_yaw) *
                    (1.0f - expf(-9.0f * dt));
@@ -142,19 +150,23 @@ static void update_camera(Player *player, GameCamera *camera,
     camera->distance = approach(camera->distance, camera->target_distance, 4.0f, dt);
 
     {
-        float target_fov = player->movement_state == PLAYER_STATE_SPRINT ? 64.0f :
-                           (player->movement_state == PLAYER_STATE_RUN ? 61.0f : 59.0f);
+        float target_fov = player->aiming ? 47.0f :
+                           (player->movement_state == PLAYER_STATE_SPRINT ? 64.0f :
+                           (player->movement_state == PLAYER_STATE_RUN ? 61.0f : 59.0f));
         camera->fov = approach(camera->fov, target_fov, 3.5f, dt);
     }
 
     sin_yaw = sinf(camera->yaw);
     cos_yaw = cosf(camera->yaw);
-    desired_x = player->x + sin_yaw * camera->distance +
-                cos_yaw * camera->shoulder_offset;
-    desired_y = player->y + camera->height +
-                sinf(camera->pitch) * camera->distance;
-    desired_z = player->z - cos_yaw * camera->distance +
-                sin_yaw * camera->shoulder_offset;
+    {
+        const float shoulder = player->aiming ? 0.72f : camera->shoulder_offset;
+        desired_x = player->x + sin_yaw * camera->distance +
+                    cos_yaw * shoulder;
+        desired_y = player->y + camera->height +
+                    sinf(camera->pitch) * camera->distance;
+        desired_z = player->z - cos_yaw * camera->distance +
+                    sin_yaw * shoulder;
+    }
 
     if (!camera->initialized) {
         camera->position_x = desired_x;
@@ -243,20 +255,12 @@ void player_update(Player *player, GameCamera *camera,
     was_grounded = player->grounded;
 
     if (!(pad->Buttons & PSP_CTRL_SELECT)) {
-        if (pad->Buttons & PSP_CTRL_LEFT) side = -1.0f;
-        if (pad->Buttons & PSP_CTRL_RIGHT) side = 1.0f;
+        if (!player->aiming) {
+            if (pad->Buttons & PSP_CTRL_LEFT) side = -1.0f;
+            if (pad->Buttons & PSP_CTRL_RIGHT) side = 1.0f;
+        }
         if (pad->Buttons & PSP_CTRL_UP) forward = 1.0f;
         if (pad->Buttons & PSP_CTRL_DOWN) forward = -1.0f;
-    }
-
-    if (pressed & PSP_CTRL_TRIANGLE) {
-        player->x = player->y = player->z = 0.0f;
-        player->vx = player->vy = player->vz = 0.0f;
-        player->yaw = 0.0f;
-        player->grounded = 1;
-        player->landing_timer = 0.0f;
-        player->jump_buffer_time = 0.0f;
-        camera->target_yaw = 0.0f;
     }
 
     input_length = vector_length(side, forward);
@@ -269,8 +273,8 @@ void player_update(Player *player, GameCamera *camera,
     move_x = side * cosf(camera->yaw) + forward * sinf(camera->yaw);
     move_z = -side * sinf(camera->yaw) + forward * cosf(camera->yaw);
 
-    run_requested = (pad->Buttons & PSP_CTRL_CIRCLE) != 0;
-    sprint_requested = (pad->Buttons & PSP_CTRL_SQUARE) != 0;
+    run_requested = !player->aiming && (pad->Buttons & PSP_CTRL_CIRCLE) != 0;
+    sprint_requested = !player->aiming && (pad->Buttons & PSP_CTRL_SQUARE) != 0;
 
     target_speed = sprint_requested ? 5.5f : (run_requested ? 3.7f : 2.2f);
     target_vx = move_x * target_speed * input_length;
@@ -361,7 +365,10 @@ void player_update(Player *player, GameCamera *camera,
     }
 
     horizontal_speed = vector_length(player->vx, player->vz);
-    if (input_length > 0.08f && horizontal_speed > 0.12f) {
+    if (player->aiming) {
+        player->yaw += angle_delta(player->yaw, camera->yaw) *
+                       (1.0f - expf(-14.0f * dt));
+    } else if (input_length > 0.08f && horizontal_speed > 0.12f) {
         const float desired_yaw = atan2f(player->vx, player->vz);
         player->yaw += angle_delta(player->yaw, desired_yaw) *
                        (1.0f - expf(-11.0f * dt));

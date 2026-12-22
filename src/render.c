@@ -10,15 +10,20 @@
 #include <pspdisplay.h>
 #include <pspkernel.h>
 
-#include "generated_model.h"
+#include "generated_trevor.h"
+#include "generated_vehicle.h"
+#include "generated_npc.h"
+#include "generated_weapon.h"
+#include "runtime_assets.h"
 #include "animation.h"
+#include "game.h"
 
 #define DISPLAY_WIDTH 480
 #define DISPLAY_HEIGHT 272
 #define BUFFER_WIDTH 512
 
 static unsigned int __attribute__((aligned(16))) display_list[262144];
-static GtaVertex *animated_mesh_vertices[GTA_MESH_COUNT];
+static GtaVertex *animated_mesh_vertices[TREVOR_MESH_COUNT];
 static float last_animation_time = -1.0f;
 
 typedef struct { float x, y, z; } ShadowVertex;
@@ -124,7 +129,7 @@ static void allocate_animation_buffers(void)
     memset(animated_mesh_vertices,0,sizeof(animated_mesh_vertices));
 
     for (i = 0; i < GTA_MESH_COUNT; ++i) {
-        const size_t bytes = sizeof(GtaVertex) * gta_meshes[i].vertex_count;
+        const size_t bytes = sizeof(GtaVertex) * trevor_meshes[i].vertex_count;
         animated_mesh_vertices[i] = (GtaVertex *)memalign(16,bytes);
         if (animated_mesh_vertices[i] != 0) {
             memcpy(animated_mesh_vertices[i],gta_meshes[i].vertices,bytes);
@@ -218,6 +223,215 @@ static void draw_trevor(const Player *player, float fps)
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
     sceGumPopMatrix();
+}
+
+
+typedef struct {
+    float u, v;
+    float x, y, z;
+} SkyVertex;
+
+static unsigned int add_overlay_rect(unsigned int count, short x, short y,
+                                     short width, short height, unsigned int color);
+
+static SkyVertex sky_vertices[6] __attribute__((aligned(16)));
+
+static void draw_static_model(const GtaMesh *meshes, unsigned int mesh_count,
+                              float x, float y, float z, float yaw,
+                              float pitch, float scale)
+{
+    unsigned int i;
+    ScePspFVector3 translation = {x, y, z};
+    ScePspFVector3 model_scale = {scale, scale, scale};
+
+    sceGumMatrixMode(GU_MODEL);
+    sceGumPushMatrix();
+    sceGumLoadIdentity();
+    sceGumTranslate(&translation);
+    sceGumRotateY(yaw);
+    if (pitch != 0.0f) sceGumRotateX(pitch);
+    sceGumScale(&model_scale);
+
+    sceGuEnable(GU_LIGHTING);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_5650, 0, 0, GU_FALSE);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+    sceGuTexWrap(GU_REPEAT, GU_REPEAT);
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
+    sceGuColor(0xFFFFFFFF);
+
+    for (i = 0; i < mesh_count; ++i) {
+        const GtaMesh *mesh = &meshes[i];
+        if (mesh->texture != 0) {
+            sceGuEnable(GU_TEXTURE_2D);
+            sceGuTexImage(0, mesh->texture->width, mesh->texture->height,
+                          mesh->texture->width, mesh->texture->pixels);
+            sceGuTexFlush();
+        } else {
+            sceGuDisable(GU_TEXTURE_2D);
+        }
+        sceGumDrawArray(GU_TRIANGLES,
+                        GU_TEXTURE_32BITF | GU_NORMAL_32BITF |
+                        GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                        mesh->vertex_count, 0, mesh->vertices);
+    }
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGumPopMatrix();
+}
+
+static void draw_skybox(const ScePspFVector3 *eye,
+                        const ScePspFVector3 *target)
+{
+    float fx = target->x - eye->x;
+    float fy = target->y - eye->y;
+    float fz = target->z - eye->z;
+    float fl = sqrtf(fx * fx + fy * fy + fz * fz);
+    float rx, rz, rl, ux, uy, uz;
+    float cx, cy, cz;
+    const float distance = 82.0f;
+    const float half_width = 150.0f;
+    const float half_height = 76.0f;
+    float lx, ly, lz, tx, ty, tz, bx, by, bz, brx, bry, brz;
+
+    if (fl < 0.001f) return;
+    fx /= fl; fy /= fl; fz /= fl;
+    rx = fz; rz = -fx;
+    rl = sqrtf(rx * rx + rz * rz);
+    if (rl < 0.001f) { rx = 1.0f; rz = 0.0f; rl = 1.0f; }
+    rx /= rl; rz /= rl;
+    ux = fy * rz;
+    uy = fz * rx - fx * rz;
+    uz = -fy * rx;
+    {
+        const float ul = sqrtf(ux * ux + uy * uy + uz * uz);
+        if (ul > 0.001f) { ux /= ul; uy /= ul; uz /= ul; }
+    }
+    cx = eye->x + fx * distance;
+    cy = eye->y + fy * distance;
+    cz = eye->z + fz * distance;
+    lx = cx - rx * half_width - ux * half_height;
+    ly = cy - uy * half_height;
+    lz = cz - rz * half_width - uz * half_height;
+    tx = cx - rx * half_width + ux * half_height;
+    ty = cy + uy * half_height;
+    tz = cz - rz * half_width + uz * half_height;
+    bx = cx + rx * half_width - ux * half_height;
+    by = cy - uy * half_height;
+    bz = cz + rz * half_width - uz * half_height;
+    brx = cx + rx * half_width + ux * half_height;
+    bry = cy + uy * half_height;
+    brz = cz + rz * half_width + uz * half_height;
+
+    sky_vertices[0] = (SkyVertex){0.0f, 0.0f, tx, ty, tz};
+    sky_vertices[1] = (SkyVertex){0.0f, 1.0f, lx, ly, lz};
+    sky_vertices[2] = (SkyVertex){1.0f, 1.0f, bx, by, bz};
+    sky_vertices[3] = (SkyVertex){0.0f, 0.0f, tx, ty, tz};
+    sky_vertices[4] = (SkyVertex){1.0f, 1.0f, bx, by, bz};
+    sky_vertices[5] = (SkyVertex){1.0f, 0.0f, brx, bry, brz};
+    sceKernelDcacheWritebackRange(sky_vertices, sizeof(sky_vertices));
+
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDepthMask(GU_TRUE);
+    sceGuDisable(GU_LIGHTING);
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_5650, 0, 0, GU_FALSE);
+    sceGuTexImage(0, PSP_SKYBOX_WIDTH, PSP_SKYBOX_HEIGHT,
+                  PSP_SKYBOX_WIDTH, psp_skybox_texture.pixels);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
+    sceGumDrawArray(GU_TRIANGLES,
+                    GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                    6, 0, sky_vertices);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDepthMask(GU_FALSE);
+    sceGuEnable(GU_DEPTH_TEST);
+}
+
+static void draw_game_world(const Player *player, const GameState *game)
+{
+    int i;
+    const float yaw = player->yaw;
+    const float right_x = cosf(yaw);
+    const float right_z = -sinf(yaw);
+    const float forward_x = sinf(yaw);
+    const float forward_z = cosf(yaw);
+
+    draw_static_model(vehicle_meshes, VEHICLE_MESH_COUNT,
+                      game->vehicle.x, 0.0f, game->vehicle.z,
+                      game->vehicle.yaw, 0.0f, 1.0f);
+
+    for (i = 0; i < GAME_NPC_COUNT; ++i) {
+        const GameNpc *npc = &game->npcs[i];
+        float npc_y = 0.0f;
+        float npc_pitch = 0.0f;
+        float npc_scale = 1.0f;
+        if (!npc->alive) {
+            npc_y = 0.035f;
+            npc_pitch = 1.48f;
+        }
+        draw_static_model(npc_meshes, NPC_MESH_COUNT,
+                          npc->x, npc_y, npc->z,
+                          npc->yaw, npc_pitch, npc_scale);
+    }
+
+    if (!game->vehicle.occupied) {
+        draw_static_model(weapon_meshes, WEAPON_MESH_COUNT,
+                          player->x + right_x * 0.22f + forward_x * 0.18f,
+                          player->y + 1.18f,
+                          player->z + right_z * 0.22f + forward_z * 0.18f,
+                          yaw, 0.0f, 0.48f);
+    }
+}
+
+static void draw_aim_overlay(int aiming)
+{
+    unsigned int count = 0;
+    if (!aiming) return;
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    count = add_overlay_rect(count, 232, 135, 13, 2, GU_COLOR(0.92f, 0.96f, 0.90f, 0.95f));
+    count = add_overlay_rect(count, 235, 129, 2, 14, GU_COLOR(0.92f, 0.96f, 0.90f, 0.95f));
+    count = add_overlay_rect(count, 223, 135, 5, 2, GU_COLOR(0.92f, 0.96f, 0.90f, 0.75f));
+    count = add_overlay_rect(count, 249, 135, 5, 2, GU_COLOR(0.92f, 0.96f, 0.90f, 0.75f));
+    if (count)
+        sceGuDrawArray(GU_SPRITES,
+                       GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
+                       count, 0, overlay_vertices);
+    sceGuDisable(GU_BLEND);
+    sceGuEnable(GU_DEPTH_TEST);
+}
+
+
+static void draw_muzzle_flash(const Player *player, const GameState *game)
+{
+    FlatVertex flash[6] __attribute__((aligned(16)));
+    const float yaw = player->yaw;
+    const float rx = cosf(yaw);
+    const float rz = -sinf(yaw);
+    const float fx = sinf(yaw);
+    const float fz = cosf(yaw);
+    const float cx = player->x + rx * 0.22f + fx * 0.92f;
+    const float cy = player->y + 1.24f;
+    const float cz = player->z + rz * 0.22f + fz * 0.92f;
+    const float r = 0.10f;
+    const unsigned int color = GU_COLOR(1.0f, 0.72f, 0.22f, 0.95f);
+
+    if (game->muzzle_flash_time <= 0.0f) return;
+    flash[0] = (FlatVertex){color, cx - rx*r, cy - r, cz - rz*r};
+    flash[1] = (FlatVertex){color, cx - rx*r, cy + r, cz - rz*r};
+    flash[2] = (FlatVertex){color, cx + rx*r, cy + r, cz + rz*r};
+    flash[3] = (FlatVertex){color, cx - rx*r, cy - r, cz - rz*r};
+    flash[4] = (FlatVertex){color, cx + rx*r, cy + r, cz + rz*r};
+    flash[5] = (FlatVertex){color, cx + rx*r, cy - r, cz + rz*r};
+    sceKernelDcacheWritebackRange(flash, sizeof(flash));
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGuDrawArray(GU_TRIANGLES,
+                   GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                   6, 0, flash);
 }
 
 static const unsigned char *font_glyph(char ch)
@@ -329,7 +543,7 @@ int render_init(void)
     return 0;
 }
 
-void render_frame(const Player *player, const GameCamera *camera, float fps)
+void render_frame(const Player *player, const GameCamera *camera, const GameState *game, float fps)
 {
     ScePspFVector3 eye, target, up = {0.0f,1.0f,0.0f};
     const unsigned int sky = GU_COLOR(0.42f,0.66f,0.86f,1.0f);
@@ -357,11 +571,17 @@ void render_frame(const Player *player, const GameCamera *camera, float fps)
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
 
+    draw_skybox(&eye, &target);
     draw_flat_ground(player);
     setup_directional_light();
-    draw_contact_shadow(player);
-    draw_trevor(player,fps);
+    if (!game->vehicle.occupied) {
+        draw_contact_shadow(player);
+        draw_trevor(player, fps);
+    }
+    draw_game_world(player, game);
+    if (!game->vehicle.occupied) draw_muzzle_flash(player, game);
     draw_fps_overlay(fps);
+    draw_aim_overlay(game->aiming);
 
     sceGuFinish();
     sceGuSync(GU_SYNC_FINISH,GU_SYNC_WHAT_DONE);

@@ -14,11 +14,11 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-      - name: Install Python
-        run: apk add --no-cache python3
-      - name: Validate converter and build PSP executable
+      - name: Install asset conversion tools
+        run: apk add --no-cache python3 py3-pillow ffmpeg
+      - name: Validate converters and build PSP executable
         run: |
-          python3 -m py_compile tools/convert_glb.py
+          python3 -m py_compile tools/convert_glb.py tools/prepare_runtime_assets.py
           make clean
           make
       - name: Upload PSP build
