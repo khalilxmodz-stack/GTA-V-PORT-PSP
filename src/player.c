@@ -7,7 +7,6 @@
 #define GTA_PI 3.14159265358979323846f
 #define GTA_TAU (GTA_PI * 2.0f)
 #define GROUND_Y 0.0f
-#define FLOOR_HALF_EXTENT 42.0f
 #define CAPSULE_SKIN 0.012f
 #define JUMP_BUFFER_SECONDS 0.13f
 #define COYOTE_SECONDS 0.10f
@@ -15,12 +14,7 @@
 
 typedef WorldBox CollisionBox;
 
-static const CollisionBox boundary_walls[4] = {
-    { 42.0f, -1.0f, -42.0f, 43.0f, 5.0f, 42.0f},
-    {-43.0f, -1.0f, -42.0f,-42.0f, 5.0f, 42.0f},
-    {-42.0f, -1.0f,  42.0f, 42.0f, 5.0f, 43.0f},
-    {-42.0f, -1.0f, -43.0f, 42.0f, 5.0f,-42.0f}
-};
+
 
 static float clampf(float value, float low, float high)
 {
@@ -147,18 +141,20 @@ static int capsule_resolve_world(Player *player)
     unsigned int i;
     int collided = 0;
 
-    /* The capsule foot is supported by the flat test floor. */
+    /* Keep collision data synchronized with the streamed 5x5 city cache. */
+    world_update(player->x, player->z);
+
+    /* The capsule foot is supported by the flat road/terrain plane. */
     if (player->y <= GROUND_Y) {
         player->y = GROUND_Y;
         if (player->vy < 0.0f) player->vy = 0.0f;
         player->grounded = 1;
     }
 
-    for (i = 0; i < 4; ++i) {
-        collided |= capsule_resolve_box(player, &boundary_walls[i]);
-    }
-    for (i = 0; i < WORLD_COLLISION_BOX_COUNT; ++i) {
-        collided |= capsule_resolve_box(player, &world_collision_boxes[i]);
+    for (i = 0; i < world_collision_count(); ++i) {
+        const WorldBox *box = world_collision_box(i);
+        if (box != 0)
+            collided |= capsule_resolve_box(player, box);
     }
     return collided;
 }
@@ -237,14 +233,11 @@ static void camera_clip_against_world(float target_x, float target_y, float targ
     float hit;
     unsigned int i;
 
-    for (i = 0; i < 4; ++i) {
-        if (camera_ray_box(target_x, target_y, target_z, dx, dy, dz,
-                           &boundary_walls[i], &hit) && hit < closest)
-            closest = hit;
-    }
-    for (i = 0; i < WORLD_COLLISION_BOX_COUNT; ++i) {
-        if (camera_ray_box(target_x, target_y, target_z, dx, dy, dz,
-                           &world_collision_boxes[i], &hit) && hit < closest)
+    for (i = 0; i < world_collision_count(); ++i) {
+        const WorldBox *box = world_collision_box(i);
+        if (box != 0 &&
+            camera_ray_box(target_x, target_y, target_z, dx, dy, dz,
+                           box, &hit) && hit < closest)
             closest = hit;
     }
 

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := all
 TARGET = GTA5PORT
-OBJS = src/main.o src/player.o src/animation.o src/render.o
+OBJS = src/main.o src/player.o src/animation.o src/render.o src/world.o
 CFLAGS = -O2 -G0 -Wall -Wextra -std=c99 -Isrc
 CXXFLAGS = $(CFLAGS)
 ASFLAGS = $(CFLAGS)
