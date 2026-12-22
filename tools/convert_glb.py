@@ -243,10 +243,22 @@ def convert(input_path, output_path, maximum_texture):
                     image_index = texture_lookup[texture_ref]
             vertices = []
             for triangle in range(0, len(indices) - 2, 3):
-                for index in indices[triangle:triangle + 3]:
+                i0, i1, i2 = indices[triangle:triangle + 3]
+                p0, p1, p2 = transformed[i0], transformed[i1], transformed[i2]
+                e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
+                e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
+                nx = e1[1] * e2[2] - e1[2] * e2[1]
+                ny = e1[2] * e2[0] - e1[0] * e2[2]
+                nz = e1[0] * e2[1] - e1[1] * e2[0]
+                normal_length = (nx * nx + ny * ny + nz * nz) ** 0.5
+                if normal_length > 1.0e-8:
+                    nx, ny, nz = nx / normal_length, ny / normal_length, nz / normal_length
+                else:
+                    nx, ny, nz = 0.0, 1.0, 0.0
+                for index in (i0, i1, i2):
                     x, y, z = transformed[index]
                     u, v = texcoords[index]
-                    vertices.append((float(u), float(v), x, y, z))
+                    vertices.append((float(u), float(v), nx, ny, nz, x, y, z))
             if vertices:
                 meshes.append((vertices, image_index))
 
@@ -266,7 +278,7 @@ def convert(input_path, output_path, maximum_texture):
         "#ifndef GTA5PORT_GENERATED_MODEL_H",
         "#define GTA5PORT_GENERATED_MODEL_H",
         "#include <stddef.h>",
-        "typedef struct { float u, v, x, y, z; } GtaVertex;",
+        "typedef struct { float u, v, nx, ny, nz, x, y, z; } GtaVertex;",
         "typedef struct { unsigned short width, height; const unsigned short *pixels; } GtaTexture;",
         "typedef struct { const GtaVertex *vertices; unsigned int vertex_count; const GtaTexture *texture; } GtaMesh;",
         ""
@@ -280,9 +292,9 @@ def convert(input_path, output_path, maximum_texture):
     for mesh_index, (vertices, _) in enumerate(meshes):
         lines.append("static const GtaVertex gta_mesh_%d_vertices[%d] __attribute__((aligned(16))) = {" %
                      (mesh_index, len(vertices)))
-        for u, v, x, y, z in vertices:
-            lines.append("    {%.6ff, %.6ff, %.6ff, %.6ff, %.6ff}," %
-                         (u, v, x - center_x, y - min_y, z - center_z))
+        for u, v, nx, ny, nz, x, y, z in vertices:
+            lines.append("    {%.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff}," %
+                         (u, v, nx, ny, nz, x - center_x, y - min_y, z - center_z))
         lines.extend(["};", ""])
     lines.append("static const GtaMesh gta_meshes[] = {")
     for index, (vertices, image_index) in enumerate(meshes):
