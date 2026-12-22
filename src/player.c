@@ -380,7 +380,8 @@ static void update_motion_state(Player *player, float input_amount,
 void player_update(Player *player, GameCamera *camera,
                    const SceCtrlData *pad, float dt)
 {
-    float side = apply_dead_zone(((float)pad->Lx - 128.0f) / 127.0f);
+    /* PSP analog X is mirrored relative to the current camera/view basis. */
+    float side = apply_dead_zone((128.0f - (float)pad->Lx) / 127.0f);
     float forward = apply_dead_zone((128.0f - (float)pad->Ly) / 127.0f);
     float move_x, move_z, input_length;
     float target_speed, target_vx, target_vz, horizontal_speed;

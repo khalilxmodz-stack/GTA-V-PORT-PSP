@@ -17,7 +17,7 @@ LIBS = -lpspgum -lpspgu -lpspctrl -lpspdisplay -lpspkernel -lm
 MODEL_HEADER = src/generated_model.h
 
 $(MODEL_HEADER): models/trevor_gta_5.glb tools/convert_glb.py
-	python3 tools/convert_glb.py --input models/trevor_gta_5.glb --output $(MODEL_HEADER) --max-texture 128 --triangle-ratio 0.55
+	python3 tools/convert_glb.py --input models/trevor_gta_5.glb --output $(MODEL_HEADER) --max-texture 128 --triangle-ratio 0.2765 --target-triangles 8000
 
 src/main.o src/render.o src/animation.o: $(MODEL_HEADER)
 

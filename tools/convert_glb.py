@@ -217,7 +217,7 @@ def simplify_primitive_positions(positions, indices, target_ratio):
 
     # Try progressively coarser spatial grids and choose the least destructive
     # result that reaches the requested triangle budget.
-    candidates = (256, 224, 192, 160, 144, 128, 112, 96, 80, 64, 56, 48)
+    candidates = (48, 40, 32, 28, 24, 20, 18, 16, 14, 12, 10, 8, 6, 4)
     best = None
     best_ratio = 1.0
 
@@ -273,7 +273,59 @@ def simplify_primitive_positions(positions, indices, target_ratio):
     return clustered_positions, reduced, best_ratio
 
 
-def convert(input_path, output_path, maximum_texture, target_triangle_ratio):
+def enforce_triangle_budget(meshes, maximum_triangles):
+    """Cap the whole character to a precise triangle budget, preserving every mesh."""
+    counts = [len(vertices) // 3 for vertices, _ in meshes]
+    total = sum(counts)
+    if total <= maximum_triangles:
+        print("Global triangle budget: %d / %d (already below cap)" %
+              (total, maximum_triangles))
+        return meshes
+
+    quotas = [int(count * maximum_triangles / float(total)) for count in counts]
+    remaining = maximum_triangles - sum(quotas)
+
+    # Distribute leftover triangles to the meshes with the largest fractional quota.
+    fractions = [
+        (count * maximum_triangles / float(total) - quotas[index], index)
+        for index, count in enumerate(counts)
+    ]
+    fractions.sort(reverse=True)
+    for _, index in fractions[:remaining]:
+        quotas[index] += 1
+
+    reduced_meshes = []
+    for mesh_index, ((vertices, texture_index), quota) in enumerate(zip(meshes, quotas)):
+        triangle_count = counts[mesh_index]
+        if quota >= triangle_count:
+            reduced_meshes.append((vertices, texture_index))
+            continue
+        if quota <= 0:
+            continue
+
+        # Stratified sampling retains coverage across the primitive's index stream.
+        selected = []
+        previous = -1
+        for sample in range(quota):
+            triangle_index = int((sample + 0.5) * triangle_count / float(quota))
+            if triangle_index == previous:
+                continue
+            previous = triangle_index
+            start = triangle_index * 3
+            selected.extend(vertices[start:start + 3])
+        reduced_meshes.append((selected, texture_index))
+        print("  budget mesh %d: %d -> %d triangles" %
+              (mesh_index, triangle_count, len(selected) // 3))
+
+    final_total = sum(len(vertices) // 3 for vertices, _ in reduced_meshes)
+    if final_total != maximum_triangles:
+        raise ValueError("Triangle budget mismatch: expected %d, got %d" %
+                         (maximum_triangles, final_total))
+    print("Global triangle budget: %d / %d" % (final_total, maximum_triangles))
+    return reduced_meshes
+
+
+def convert(input_path, output_path, maximum_texture, target_triangle_ratio, target_triangles):
     document, binary = read_glb(input_path)
     world_matrices = build_world_matrices(document)
     texture_pixels, texture_sizes = [], []
@@ -342,6 +394,11 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio):
 
     if not meshes or not all_positions:
         raise ValueError("No triangle meshes were found in the GLB")
+
+    triangles_before_budget = sum(len(vertices) // 3 for vertices, _ in meshes)
+    print("Before global budget: %d triangles" % triangles_before_budget)
+    meshes = enforce_triangle_budget(meshes, target_triangles)
+
     min_x = min(p[0] for p in all_positions)
     max_x = max(p[0] for p in all_positions)
     min_y = min(p[1] for p in all_positions)
@@ -396,14 +453,19 @@ def main():
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--max-texture", type=int, default=128)
-    parser.add_argument("--triangle-ratio", type=float, default=0.55,
-                        help="Target fraction of original triangles to keep (0.0-1.0)")
+    parser.add_argument("--triangle-ratio", type=float, default=0.2765,
+                        help="Target fraction of source triangles to keep (0.0-1.0)")
+    parser.add_argument("--target-triangles", type=int, default=8000,
+                        help="Maximum total triangles in the generated character")
     args = parser.parse_args()
     if args.max_texture < 16:
         raise SystemExit("--max-texture must be at least 16")
-    if not 0.10 <= args.triangle_ratio <= 1.0:
-        raise SystemExit("--triangle-ratio must be between 0.10 and 1.0")
-    convert(args.input, args.output, args.max_texture, args.triangle_ratio)
+    if not 0.05 <= args.triangle_ratio <= 1.0:
+        raise SystemExit("--triangle-ratio must be between 0.05 and 1.0")
+    if args.target_triangles < 500:
+        raise SystemExit("--target-triangles must be at least 500")
+    convert(args.input, args.output, args.max_texture,
+            args.triangle_ratio, args.target_triangles)
 
 if __name__ == "__main__":
     main()
