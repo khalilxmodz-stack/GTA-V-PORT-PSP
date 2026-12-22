@@ -4,11 +4,27 @@
 #include "player.h"
 
 #define GAME_RAMP_COUNT 3
+#define GAME_BARRIER_COUNT 3
+#define GAME_WHEEL_COUNT 4
 
 typedef struct {
     float x, z, yaw;
     float length, width, height;
 } GameRamp;
+
+typedef struct {
+    float x, z, yaw;
+    float half_width, half_length, height;
+} GameBarrier;
+
+typedef struct {
+    float spin;
+    float steer;
+    float suspension;
+    float suspension_velocity;
+    float contact_height;
+    int touching;
+} GameWheel;
 
 typedef struct {
     float x, y, z;
@@ -18,7 +34,12 @@ typedef struct {
     float lateral_speed;
     float steering;
     float vertical_speed;
+    float pitch_velocity;
+    float roll_velocity;
     float suspension_compression;
+    float camera_shake;
+    float camera_time;
+    GameWheel wheels[GAME_WHEEL_COUNT];
     int grounded;
     int occupied;
 } GameVehicle;
@@ -26,6 +47,7 @@ typedef struct {
 typedef struct GameState {
     GameVehicle vehicle;
     GameRamp ramps[GAME_RAMP_COUNT];
+    GameBarrier barriers[GAME_BARRIER_COUNT];
     float fire_cooldown;
     float muzzle_flash_time;
     float step_timer;
