@@ -2,7 +2,6 @@
 
 #include <math.h>
 #include <string.h>
-#include "world.h"
 
 #define GTA_PI 3.14159265358979323846f
 #define GTA_TAU (GTA_PI * 2.0f)
@@ -11,9 +10,6 @@
 #define JUMP_BUFFER_SECONDS 0.13f
 #define COYOTE_SECONDS 0.10f
 #define LANDING_SECONDS 0.22f
-
-typedef WorldBox CollisionBox;
-
 
 
 static float clampf(float value, float low, float high)
@@ -81,82 +77,17 @@ static void apply_ground_friction(Player *player, float friction, float dt)
  * uses four invisible boundary boxes; the same resolver can be reused by
  * streamed map collision boxes later.
  */
-static int capsule_resolve_box(Player *player, const CollisionBox *box)
-{
-    const float radius = player->capsule.radius;
-    const float segment_bottom = player->y + radius;
-    const float segment_top = player->y + player->capsule.height - radius;
-    const float segment_y = clampf((box->min_y + box->max_y) * 0.5f,
-                                   segment_bottom, segment_top);
-    const float closest_x = clampf(player->x, box->min_x, box->max_x);
-    const float closest_y = clampf(segment_y, box->min_y, box->max_y);
-    const float closest_z = clampf(player->z, box->min_z, box->max_z);
-    float dx = player->x - closest_x;
-    float dy = segment_y - closest_y;
-    float dz = player->z - closest_z;
-    float distance_squared = dx * dx + dy * dy + dz * dz;
-
-    if (distance_squared >= radius * radius || distance_squared < 0.000001f) {
-        if (distance_squared < 0.000001f &&
-            segment_top >= box->min_y && segment_bottom <= box->max_y) {
-            const float to_left = player->x - box->min_x;
-            const float to_right = box->max_x - player->x;
-            const float to_back = player->z - box->min_z;
-            const float to_front = box->max_z - player->z;
-            float smallest = to_left;
-            int face = 0;
-
-            if (to_right < smallest) { smallest = to_right; face = 1; }
-            if (to_back < smallest) { smallest = to_back; face = 2; }
-            if (to_front < smallest) { smallest = to_front; face = 3; }
-
-            if (face == 0) { player->x = box->min_x - radius - CAPSULE_SKIN; player->vx = fminf(0.0f, player->vx); }
-            if (face == 1) { player->x = box->max_x + radius + CAPSULE_SKIN; player->vx = fmaxf(0.0f, player->vx); }
-            if (face == 2) { player->z = box->min_z - radius - CAPSULE_SKIN; player->vz = fminf(0.0f, player->vz); }
-            if (face == 3) { player->z = box->max_z + radius + CAPSULE_SKIN; player->vz = fmaxf(0.0f, player->vz); }
-            return 1;
-        }
-        return 0;
-    }
-
-    {
-        const float distance = sqrtf(distance_squared);
-        const float penetration = radius - distance + CAPSULE_SKIN;
-        const float inverse_distance = 1.0f / distance;
-        player->x += dx * inverse_distance * penetration;
-        player->z += dz * inverse_distance * penetration;
-
-        if (dx * player->vx + dz * player->vz < 0.0f) {
-            const float normal_speed = (player->vx * dx + player->vz * dz) *
-                                       inverse_distance * inverse_distance;
-            player->vx -= normal_speed * dx;
-            player->vz -= normal_speed * dz;
-        }
-    }
-    return 1;
-}
-
 static int capsule_resolve_world(Player *player)
 {
-    unsigned int i;
-    int collided = 0;
-
-    /* Keep collision data synchronized with the streamed 5x5 city cache. */
-    world_update(player->x, player->z);
-
-    /* The capsule foot is supported by the flat road/terrain plane. */
+    /* Stable infinite plane: no streamed geometry or sector state. */
     if (player->y <= GROUND_Y) {
         player->y = GROUND_Y;
         if (player->vy < 0.0f) player->vy = 0.0f;
         player->grounded = 1;
+        return 1;
     }
-
-    for (i = 0; i < world_collision_count(); ++i) {
-        const WorldBox *box = world_collision_box(i);
-        if (box != 0)
-            collided |= capsule_resolve_box(player, box);
-    }
-    return collided;
+    player->grounded = 0;
+    return 0;
 }
 
 void player_init(Player *player)
@@ -180,75 +111,6 @@ void camera_init(GameCamera *camera)
     camera->fov = 59.0f;
 }
 
-
-/* Segment against an expanded AABB. Returns the first hit fraction [0,1]. */
-static int camera_ray_box(float ox, float oy, float oz,
-                          float dx, float dy, float dz,
-                          const CollisionBox *box, float *hit_fraction)
-{
-    const float expansion = 0.18f;
-    const float mins[3] = {
-        box->min_x - expansion, box->min_y - expansion, box->min_z - expansion
-    };
-    const float maxs[3] = {
-        box->max_x + expansion, box->max_y + expansion, box->max_z + expansion
-    };
-    const float origins[3] = {ox, oy, oz};
-    const float directions[3] = {dx, dy, dz};
-    float t_min = 0.0f;
-    float t_max = 1.0f;
-    int axis;
-
-    for (axis = 0; axis < 3; ++axis) {
-        if (fabsf(directions[axis]) < 0.00001f) {
-            if (origins[axis] < mins[axis] || origins[axis] > maxs[axis])
-                return 0;
-        } else {
-            const float inverse = 1.0f / directions[axis];
-            float t1 = (mins[axis] - origins[axis]) * inverse;
-            float t2 = (maxs[axis] - origins[axis]) * inverse;
-            if (t1 > t2) {
-                const float swap = t1;
-                t1 = t2;
-                t2 = swap;
-            }
-            if (t1 > t_min) t_min = t1;
-            if (t2 < t_max) t_max = t2;
-            if (t_min > t_max) return 0;
-        }
-    }
-
-    if (t_max < 0.0f || t_min > 1.0f) return 0;
-    *hit_fraction = clampf(t_min, 0.0f, 1.0f);
-    return 1;
-}
-
-static void camera_clip_against_world(float target_x, float target_y, float target_z,
-                                      float *camera_x, float *camera_y, float *camera_z)
-{
-    float dx = *camera_x - target_x;
-    float dy = *camera_y - target_y;
-    float dz = *camera_z - target_z;
-    float closest = 1.0f;
-    float hit;
-    unsigned int i;
-
-    for (i = 0; i < world_collision_count(); ++i) {
-        const WorldBox *box = world_collision_box(i);
-        if (box != 0 &&
-            camera_ray_box(target_x, target_y, target_z, dx, dy, dz,
-                           box, &hit) && hit < closest)
-            closest = hit;
-    }
-
-    if (closest < 1.0f) {
-        /* Keep the camera just in front of the surface to avoid clipping. */
-        closest = fmaxf(0.04f, closest - 0.035f);
-        *camera_x = target_x + dx * closest;
-        *camera_y = target_y + dy * closest;
-        *camera_z = target_z + dz * closest;
-    }
-}
 
 static void update_camera(Player *player, GameCamera *camera,
                           const SceCtrlData *pad, float speed, float dt)
@@ -300,9 +162,6 @@ static void update_camera(Player *player, GameCamera *camera,
     target_x = player->x;
     target_y = player->y + 1.02f;
     target_z = player->z;
-    camera_clip_against_world(target_x, target_y, target_z,
-                              &desired_x, &desired_y, &desired_z);
-
     if (!camera->initialized) {
         camera->position_x = desired_x;
         camera->position_y = desired_y;

@@ -65,8 +65,8 @@ void animation_deform_vertices(const GtaVertex *source,
                               sinf(player->animation_time * 1.7f) * 0.006f;
     const float jump_tuck = air * (0.10f + 0.15f * clampf(player->air_time * 2.0f, 0.0f, 1.0f));
     const float landing_crouch = land * 0.14f;
-    RotationX leg[2], knee[2], ankle[2], arm[2], elbow[2], head;
-    RotationX jump_leg[2], jump_arm[2];
+    RotationX leg[2], knee[2], ankle[2], arm[2], elbow[2], wrist[2], head;
+    RotationX jump_leg[2], jump_arm[2], torso_lean_rotation;
     float cycle_values[2];
     unsigned int side_index, i;
 
@@ -86,6 +86,11 @@ void animation_deform_vertices(const GtaVertex *source,
         ankle[side_index] = make_rotation(-cycle * 0.10f * gait, 0.13f, 0.0f);
         arm[side_index] = make_rotation(-cycle * arm_amplitude, 1.43f, 0.0f);
         elbow[side_index] = make_rotation(elbow_flex, 1.19f, 0.0f);
+        wrist[side_index] = make_rotation(
+            -cycle * (0.055f + 0.055f * run + 0.075f * sprint) * gait +
+            sinf(player->animation_time * 1.9f + side_phase) *
+            (0.018f + 0.012f * (1.0f - gait)),
+            0.98f, 0.0f);
         jump_leg[side_index] = make_rotation(jump_tuck * (0.70f + 0.15f * opposite_cycle),
                                              0.94f, 0.0f);
         jump_arm[side_index] = make_rotation((side_index == 0 ? -1.0f : 1.0f) *
@@ -93,6 +98,10 @@ void animation_deform_vertices(const GtaVertex *source,
     }
     head = make_rotation(-sinf(phase) * 0.025f * gait - 0.04f * land,
                          1.57f, 0.0f);
+    torso_lean_rotation = make_rotation(
+        gait * (0.025f + 0.045f * run + 0.075f * sprint) +
+        air * (player->vy > 0.0f ? 0.035f : -0.025f),
+        0.98f, 0.0f);
 
     for (i = 0; i < vertex_count; ++i) {
         const GtaVertex *src = &source[i];
@@ -104,7 +113,7 @@ void animation_deform_vertices(const GtaVertex *source,
         const float cycle = cycle_values[side];
         float y = original_y;
         float out_z = z;
-        float arm_weight, leg_weight;
+        float arm_weight, leg_weight, hand_weight;
 
         *dst = *src;
 
@@ -155,10 +164,15 @@ void animation_deform_vertices(const GtaVertex *source,
             float swing_z = z;
             float jump_y = original_y;
             float jump_z = z;
+            const float hand_curl = clampf(
+                0.12f * run + 0.24f * sprint + 0.16f * air +
+                0.035f * fabsf(cycle) * gait, 0.0f, 0.55f);
 
             apply_rotation(&swing_y, &swing_z, &arm[side]);
             if (original_y < 1.28f)
                 apply_rotation(&swing_y, &swing_z, &elbow[side]);
+            if (original_y < 1.08f)
+                apply_rotation(&swing_y, &swing_z, &wrist[side]);
 
             apply_rotation(&jump_y, &jump_z, &jump_arm[side]);
             dst->y += ((swing_y - original_y) * (1.0f - air) +
@@ -166,11 +180,25 @@ void animation_deform_vertices(const GtaVertex *source,
             dst->z += ((swing_z - z) * (1.0f - air) +
                        (jump_z - z) * air) * arm_weight;
             dst->y += landing_crouch * 0.16f * arm_weight;
+
+            /* The source mesh has no skeleton: gently flex the hand/wrist
+               vertex region to add a readable relaxed-to-fist hand pose. */
+            hand_weight = smoothstep(0.72f, 0.86f, original_y) *
+                          (1.0f - smoothstep(1.02f, 1.12f, original_y)) *
+                          smoothstep(0.15f, 0.25f, lateral);
+            if (hand_weight > 0.001f) {
+                const float inward = src->x < 0.0f ? 1.0f : -1.0f;
+                dst->x += inward * lateral * hand_curl * 0.025f * hand_weight;
+                dst->y += sinf(player->animation_time * 2.1f + side_phase) *
+                          0.006f * hand_weight;
+            }
         }
 
         /* Torso compression, head counter-motion and subtle idle breathing. */
         if (original_y > 0.70f) {
             const float torso_weight = smoothstep(0.70f, 0.94f, original_y);
+            if (lateral < 0.38f && original_y > 1.02f)
+                apply_rotation(&dst->y, &dst->z, &torso_lean_rotation);
             dst->y += (body_bob + idle_breath) * torso_weight;
             dst->y -= landing_crouch * 0.28f * torso_weight;
         }

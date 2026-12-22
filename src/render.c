@@ -12,54 +12,29 @@
 
 #include "generated_model.h"
 #include "animation.h"
-#include "world.h"
 
 #define DISPLAY_WIDTH 480
 #define DISPLAY_HEIGHT 272
 #define BUFFER_WIDTH 512
-#define MAX_NEAR_BUILDING_VERTICES (WORLD_MAX_BUILDINGS * 192)
-#define MAX_MID_BUILDING_VERTICES (WORLD_MAX_BUILDINGS * 30)
-#define MAX_FAR_BUILDING_VERTICES (WORLD_MAX_BUILDINGS * 6)
 
 static unsigned int __attribute__((aligned(16))) display_list[262144];
 static GtaVertex *animated_mesh_vertices[GTA_MESH_COUNT];
 static float last_animation_time = -1.0f;
 
-typedef struct {
-    unsigned int color;
-    float nx, ny, nz;
-    float x, y, z;
-} CityVertex;
-
-typedef struct {
-    unsigned int color;
-    float x, y, z;
-} LampVertex;
-
 typedef struct { float x, y, z; } ShadowVertex;
+typedef struct {
+    unsigned int color;
+    float x, y, z;
+} FlatVertex;
 typedef struct {
     unsigned int color;
     short x, y, z;
 } OverlayVertex;
 
-static CityVertex near_building_vertices[MAX_NEAR_BUILDING_VERTICES]
-    __attribute__((aligned(16)));
-static CityVertex mid_building_vertices[MAX_MID_BUILDING_VERTICES]
-    __attribute__((aligned(16)));
-static CityVertex far_building_vertices[MAX_FAR_BUILDING_VERTICES]
-    __attribute__((aligned(16)));
-static LampVertex lamp_line_vertices[WORLD_MAX_LAMPS * 4]
-    __attribute__((aligned(16)));
-static WorldSurfaceVertex lamp_glow_vertices[WORLD_MAX_LAMPS * 6]
-    __attribute__((aligned(16)));
 static ShadowVertex shadow_vertices[14] __attribute__((aligned(16)));
+static FlatVertex flat_ground_vertices[6] __attribute__((aligned(16)));
 static OverlayVertex overlay_vertices[512] __attribute__((aligned(16)));
 
-static unsigned int near_count;
-static unsigned int mid_count;
-static unsigned int far_count;
-static unsigned int lamp_line_count;
-static unsigned int lamp_glow_count;
 
 static void build_render_geometry(void)
 {
@@ -89,299 +64,29 @@ static void setup_directional_light(void)
     sceGuEnable(GU_LIGHT0);
 }
 
-static void add_city_vertex(CityVertex *buffer, unsigned int *count,
-                            float nx, float ny, float nz,
-                            float x, float y, float z, unsigned int color,
-                            unsigned int capacity)
+static void draw_flat_ground(const Player *player)
 {
-    if (*count >= capacity) return;
-    buffer[*count].color = color;
-    buffer[*count].nx = nx;
-    buffer[*count].ny = ny;
-    buffer[*count].nz = nz;
-    buffer[*count].x = x;
-    buffer[*count].y = y;
-    buffer[*count].z = z;
-    ++(*count);
-}
+    const float half_size = 320.0f;
+    const float x0 = player->x - half_size;
+    const float x1 = player->x + half_size;
+    const float z0 = player->z - half_size;
+    const float z1 = player->z + half_size;
+    const float y = -0.045f;
+    const unsigned int color = GU_COLOR(0.20f, 0.31f, 0.20f, 1.0f);
 
-static void add_city_quad(CityVertex *buffer, unsigned int *count,
-                          unsigned int capacity,
-                          const float p0[3], const float p1[3],
-                          const float p2[3], const float p3[3],
-                          float nx, float ny, float nz, unsigned int color)
-{
-    add_city_vertex(buffer, count, nx, ny, nz, p0[0], p0[1], p0[2], color, capacity);
-    add_city_vertex(buffer, count, nx, ny, nz, p1[0], p1[1], p1[2], color, capacity);
-    add_city_vertex(buffer, count, nx, ny, nz, p2[0], p2[1], p2[2], color, capacity);
-    add_city_vertex(buffer, count, nx, ny, nz, p0[0], p0[1], p0[2], color, capacity);
-    add_city_vertex(buffer, count, nx, ny, nz, p2[0], p2[1], p2[2], color, capacity);
-    add_city_vertex(buffer, count, nx, ny, nz, p3[0], p3[1], p3[2], color, capacity);
-}
+    flat_ground_vertices[0] = (FlatVertex){color, x0, y, z0};
+    flat_ground_vertices[1] = (FlatVertex){color, x0, y, z1};
+    flat_ground_vertices[2] = (FlatVertex){color, x1, y, z1};
+    flat_ground_vertices[3] = (FlatVertex){color, x0, y, z0};
+    flat_ground_vertices[4] = (FlatVertex){color, x1, y, z1};
+    flat_ground_vertices[5] = (FlatVertex){color, x1, y, z0};
 
-static void add_building_box(CityVertex *buffer, unsigned int *count,
-                             unsigned int capacity,
-                             const WorldBuilding *building, int include_bottom)
-{
-    const WorldBox *b = &building->bounds;
-    const float x0 = b->min_x, x1 = b->max_x;
-    const float y0 = b->min_y, y1 = b->max_y;
-    const float z0 = b->min_z, z1 = b->max_z;
-    const float front0[3] = {x0,y0,z0}, front1[3] = {x1,y0,z0};
-    const float front2[3] = {x1,y1,z0}, front3[3] = {x0,y1,z0};
-    const float back0[3] = {x1,y0,z1}, back1[3] = {x0,y0,z1};
-    const float back2[3] = {x0,y1,z1}, back3[3] = {x1,y1,z1};
-    const float right0[3] = {x1,y0,z0}, right1[3] = {x1,y0,z1};
-    const float right2[3] = {x1,y1,z1}, right3[3] = {x1,y1,z0};
-    const float left0[3] = {x0,y0,z1}, left1[3] = {x0,y0,z0};
-    const float left2[3] = {x0,y1,z0}, left3[3] = {x0,y1,z1};
-    const float top0[3] = {x0,y1,z1}, top1[3] = {x0,y1,z0};
-    const float top2[3] = {x1,y1,z0}, top3[3] = {x1,y1,z1};
-    const float bottom0[3] = {x0,y0,z0}, bottom1[3] = {x0,y0,z1};
-    const float bottom2[3] = {x1,y0,z1}, bottom3[3] = {x1,y0,z0};
-
-    add_city_quad(buffer,count,capacity,front0,front1,front2,front3,
-                  0,0,-1,building->wall_color);
-    add_city_quad(buffer,count,capacity,right0,right1,right2,right3,
-                  1,0,0,building->side_color);
-    add_city_quad(buffer,count,capacity,back0,back1,back2,back3,
-                  0,0,1,building->side_color);
-    add_city_quad(buffer,count,capacity,left0,left1,left2,left3,
-                  -1,0,0,building->wall_color);
-    add_city_quad(buffer,count,capacity,top0,top1,top2,top3,
-                  0,1,0,building->roof_color);
-
-    if (include_bottom) {
-        add_city_quad(buffer,count,capacity,bottom0,bottom1,bottom2,bottom3,
-                      0,-1,0,building->roof_color);
-    }
-}
-
-static void add_building_windows(CityVertex *buffer, unsigned int *count,
-                                 unsigned int capacity,
-                                 const WorldBuilding *building)
-{
-    const WorldBox *b = &building->bounds;
-    int rows = (int)(building->height / 4.0f);
-    int row, col;
-
-    if (rows < 1) rows = 1;
-    if (rows > 5) rows = 5;
-
-    for (row = 0; row < rows; ++row) {
-        for (col = 0; col < 3; ++col) {
-            const float spacing = building->width / 4.0f;
-            const float cx = b->min_x + spacing * (float)(col + 1);
-            const float y0 = 2.1f + (float)row * 3.25f;
-            const float y1 = y0 + 1.25f;
-            const float z = b->min_z - 0.025f;
-            const float p0[3] = {cx-0.52f,y0,z};
-            const float p1[3] = {cx+0.52f,y0,z};
-            const float p2[3] = {cx+0.52f,y1,z};
-            const float p3[3] = {cx-0.52f,y1,z};
-            add_city_quad(buffer,count,capacity,p0,p1,p2,p3,
-                          0,0,-1,building->window_color);
-        }
-    }
-
-    for (row = 0; row < rows; ++row) {
-        for (col = 0; col < 2; ++col) {
-            const float spacing = building->depth / 3.0f;
-            const float cz = b->min_z + spacing * (float)(col + 1);
-            const float y0 = 2.1f + (float)row * 3.25f;
-            const float y1 = y0 + 1.25f;
-            const float x = b->max_x + 0.025f;
-            const float p0[3] = {x,y0,cz+0.48f};
-            const float p1[3] = {x,y0,cz-0.48f};
-            const float p2[3] = {x,y1,cz-0.48f};
-            const float p3[3] = {x,y1,cz+0.48f};
-            add_city_quad(buffer,count,capacity,p0,p1,p2,p3,
-                          1,0,0,building->window_color);
-        }
-    }
-}
-
-static int building_in_frustum(const WorldBuilding *building,
-                               const GameCamera *camera,
-                               float *distance_out)
-{
-    const float dx = building->center_x - camera->position_x;
-    const float dz = building->center_z - camera->position_z;
-    const float distance_squared = dx*dx + dz*dz;
-    const float distance = sqrtf(distance_squared);
-    const float radius = sqrtf(building->width * building->width +
-                               building->depth * building->depth) * 0.5f + 2.0f;
-    const float forward_x = -sinf(camera->yaw);
-    const float forward_z = cosf(camera->yaw);
-    const float forward_dot = dx * forward_x + dz * forward_z;
-
-    *distance_out = distance;
-    if (distance - radius > 178.0f) return 0;
-    if (forward_dot + radius < distance * 0.38f) return 0;
-    return 1;
-}
-
-static void add_far_building_billboard(const WorldBuilding *building,
-                                       const GameCamera *camera)
-{
-    const float right_x = cosf(camera->yaw);
-    const float right_z = sinf(camera->yaw);
-    const float half_width = fmaxf(building->width,building->depth) * 0.62f;
-    const float x0 = building->center_x - right_x * half_width;
-    const float z0 = building->center_z - right_z * half_width;
-    const float x1 = building->center_x + right_x * half_width;
-    const float z1 = building->center_z + right_z * half_width;
-    const float p0[3] = {x0,0.0f,z0};
-    const float p1[3] = {x1,0.0f,z1};
-    const float p2[3] = {x1,building->height,z1};
-    const float p3[3] = {x0,building->height,z0};
-    const float nx = sinf(camera->yaw);
-    const float nz = -cosf(camera->yaw);
-
-    add_city_quad(far_building_vertices,&far_count,
-                  MAX_FAR_BUILDING_VERTICES,p0,p1,p2,p3,
-                  nx,0,nz,building->side_color);
-}
-
-static void build_visible_city(const GameCamera *camera)
-{
-    unsigned int i;
-    near_count = mid_count = far_count = 0;
-
-    for (i = 0; i < world_building_count(); ++i) {
-        const WorldBuilding *building = world_building(i);
-        float distance;
-
-        if (building == 0 || !building_in_frustum(building,camera,&distance))
-            continue;
-
-        if (distance < 62.0f) {
-            add_building_box(near_building_vertices,&near_count,
-                             MAX_NEAR_BUILDING_VERTICES,building,1);
-            add_building_windows(near_building_vertices,&near_count,
-                                 MAX_NEAR_BUILDING_VERTICES,building);
-        } else if (distance < 118.0f) {
-            add_building_box(mid_building_vertices,&mid_count,
-                             MAX_MID_BUILDING_VERTICES,building,0);
-        } else {
-            add_far_building_billboard(building,camera);
-        }
-    }
-
-    if (near_count)
-        sceKernelDcacheWritebackRange(near_building_vertices,
-                                      near_count * sizeof(CityVertex));
-    if (mid_count)
-        sceKernelDcacheWritebackRange(mid_building_vertices,
-                                      mid_count * sizeof(CityVertex));
-    if (far_count)
-        sceKernelDcacheWritebackRange(far_building_vertices,
-                                      far_count * sizeof(CityVertex));
-}
-
-static void draw_city_buildings(void)
-{
-    const int vertex_type = GU_COLOR_8888 | GU_NORMAL_32BITF |
-                            GU_VERTEX_32BITF | GU_TRANSFORM_3D;
-
-    sceGuDisable(GU_TEXTURE_2D);
-    sceGuEnable(GU_LIGHTING);
-
-    if (near_count)
-        sceGumDrawArray(GU_TRIANGLES,vertex_type,near_count,0,near_building_vertices);
-    if (mid_count)
-        sceGumDrawArray(GU_TRIANGLES,vertex_type,mid_count,0,mid_building_vertices);
-    if (far_count)
-        sceGumDrawArray(GU_TRIANGLES,vertex_type,far_count,0,far_building_vertices);
-}
-
-static void build_visible_lamps(const GameCamera *camera)
-{
-    unsigned int i;
-    lamp_line_count = lamp_glow_count = 0;
-
-    for (i = 0; i < world_lamp_count(); ++i) {
-        const WorldLamp *lamp = world_lamp(i);
-        const float dx = lamp->x - camera->position_x;
-        const float dz = lamp->z - camera->position_z;
-        const float distance = sqrtf(dx*dx + dz*dz);
-        const float forward_x = -sinf(camera->yaw);
-        const float forward_z = cosf(camera->yaw);
-        const float dot = dx*forward_x + dz*forward_z;
-        const unsigned int metal = GU_COLOR(0.12f,0.14f,0.16f,1.0f);
-        const unsigned int glow = GU_COLOR(1.0f,0.80f,0.38f,1.0f);
-
-        if (distance > 100.0f || dot + 3.0f < distance * 0.32f) continue;
-
-        lamp_line_vertices[lamp_line_count++] = (LampVertex){metal,lamp->x,0.04f,lamp->z};
-        lamp_line_vertices[lamp_line_count++] = (LampVertex){metal,lamp->x,lamp->height,lamp->z};
-        lamp_line_vertices[lamp_line_count++] = (LampVertex){metal,lamp->x,lamp->height,lamp->z};
-        lamp_line_vertices[lamp_line_count++] = (LampVertex){metal,lamp->x+1.0f,lamp->height-0.25f,lamp->z};
-
-        {
-            const float x = lamp->x + 0.88f;
-            const float z = lamp->z;
-            const float y = lamp->height - 0.25f;
-            const float p[4][3] = {
-                {x-0.24f,y,z-0.18f}, {x-0.24f,y,z+0.18f},
-                {x+0.24f,y,z+0.18f}, {x+0.24f,y,z-0.18f}
-            };
-            const unsigned int order[6] = {0,1,2,0,2,3};
-            int k;
-            for (k = 0; k < 6; ++k) {
-                const int v = (int)order[k];
-                lamp_glow_vertices[lamp_glow_count++] =
-                    (WorldSurfaceVertex){glow,p[v][0],p[v][1],p[v][2]};
-            }
-        }
-    }
-
-    if (lamp_line_count)
-        sceKernelDcacheWritebackRange(lamp_line_vertices,
-                                     lamp_line_count * sizeof(LampVertex));
-    if (lamp_glow_count)
-        sceKernelDcacheWritebackRange(lamp_glow_vertices,
-                                     lamp_glow_count * sizeof(WorldSurfaceVertex));
-}
-
-static void draw_city_ground(void)
-{
-    const WorldSurfaceVertex *vertices = world_surface_vertices();
-    const unsigned int count = world_surface_vertex_count();
-
-    if (count == 0) return;
-    if (world_take_geometry_dirty()) {
-        sceKernelDcacheWritebackRange((void *)vertices,
-                                      count * sizeof(WorldSurfaceVertex));
-    }
-
+    sceKernelDcacheWritebackRange(flat_ground_vertices, sizeof(flat_ground_vertices));
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
     sceGumDrawArray(GU_TRIANGLES,
                     GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-                    count,0,vertices);
-}
-
-static void draw_city_lamps(void)
-{
-    if (lamp_line_count) {
-        sceGuDisable(GU_TEXTURE_2D);
-        sceGuDisable(GU_LIGHTING);
-        sceGumDrawArray(GU_LINES,
-                        GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-                        lamp_line_count,0,lamp_line_vertices);
-    }
-
-    if (lamp_glow_count) {
-        sceGuDisable(GU_DEPTH_TEST);
-        sceGuEnable(GU_BLEND);
-        sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
-        sceGumDrawArray(GU_TRIANGLES,
-                        GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-                        lamp_glow_count,0,lamp_glow_vertices);
-        sceGuDisable(GU_BLEND);
-        sceGuEnable(GU_DEPTH_TEST);
-    }
+                    6, 0, flat_ground_vertices);
 }
 
 static void draw_contact_shadow(const Player *player)
@@ -636,10 +341,6 @@ void render_frame(const Player *player, const GameCamera *camera, float fps)
     target.y = player->y + 1.02f;
     target.z = player->z + cosf(player->yaw)*0.10f;
 
-    world_update(player->x,player->z);
-    build_visible_city(camera);
-    build_visible_lamps(camera);
-
     sceGuStart(GU_DIRECT,display_list);
     sceGuClearColor(sky);
     sceGuClearDepth(0);
@@ -656,14 +357,8 @@ void render_frame(const Player *player, const GameCamera *camera, float fps)
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
 
-    /* Fog fades the far blocks into the blue sky/horizon without a skybox pass. */
-    sceGuFog(105.0f,190.0f,sky);
-    sceGuEnable(GU_FOG);
-
-    draw_city_ground();
+    draw_flat_ground(player);
     setup_directional_light();
-    draw_city_buildings();
-    draw_city_lamps();
     draw_contact_shadow(player);
     draw_trevor(player,fps);
     draw_fps_overlay(fps);

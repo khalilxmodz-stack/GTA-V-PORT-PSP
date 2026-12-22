@@ -4,7 +4,6 @@
 
 #include "player.h"
 #include "render.h"
-#include "world.h"
 
 PSP_MODULE_INFO("GTA V PORT PSP", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
@@ -51,7 +50,6 @@ int main(void)
 
     player_init(&player);
     camera_init(&camera);
-    world_init();
     render_init();
 
     memset(&pad, 0, sizeof(pad));

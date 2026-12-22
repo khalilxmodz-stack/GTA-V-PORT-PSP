@@ -1,35 +1,42 @@
-# GTA V PORT PSP — Procedural Mini City
+# GTA V PORT PSP — Trevor Character & Physics Test
 
-PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. The test yard has been replaced with a streamed procedural city block system.
+A lightweight PSP Homebrew prototype focused on Trevor's third-person movement, procedural character animation, and a stable large test ground. Built with PSPSDK and the GU/GUM renderer.
 
-## City and environment
+## Test environment
 
-- Large terrain tiles streamed in a 5x5 sector grid around Trevor.
-- Interconnected asphalt roads with broken yellow centre lines.
-- Raised concrete sidewalks beside the streets.
-- Four low-poly buildings and two streetlights per sector.
-- Procedural building heights and warm/cool facade color palettes.
-- Dark window panels, roof colors and directional sunlight.
-- Blue sky clear color with atmospheric fog fading the far skyline.
-- Lightweight streetlamp poles and warm lamp heads.
+- One large, flat ground plane that follows the player, so its edges never enter the camera view.
+- No streamed sectors, city buildings, roads, streetlights, or world collision loops.
+- Stable ground support at Y = 0, independent of rendering or sector updates.
+- Simple low-cost contact shadow under the player.
+- Blue clear sky and a compact FPS overlay.
 
-## Streaming and visibility
+## Character movement
 
-- Sector size: 64 world units.
-- Stream radius: 2 sectors (5x5 loaded sectors).
-- As Trevor crosses a sector boundary, distant sectors are replaced by nearby sectors.
-- Frustum culling rejects buildings behind/outside the camera view.
-- Three building LOD levels: detailed facade/windows, simple low-poly box, distant billboard.
-- Far building rendering is limited to 178 world units.
-- Road and sidewalk geometry is cached and submitted as one colored-vertex batch.
-- City buildings are grouped into three batched LOD draw calls.
+- Camera-relative analog and D-pad movement.
+- Smooth acceleration, deceleration, turning, and momentum.
+- Walk, run, sprint, jump, variable jump height, coyote time, jump buffering, and landing recovery.
+- Third-person follow camera with eased yaw, pitch, distance, and sprint FOV changes.
+- Capsule-style ground support on the flat plane.
 
-## Character and collision
+## Procedural animation
 
-- Trevor remains at 8,000 triangles with his existing animation and textures.
-- Capsule collision uses the streamed building boxes.
-- Camera obstruction checks use the same streamed collision boxes.
-- Movement, run, sprint, jump and landing behavior is retained.
+The supplied Trevor GLB is a static mesh without a skeleton or animation clips. The prototype therefore uses procedural vertex deformation rather than a true GTA V skeletal animation system.
+
+- Idle breathing and subtle head motion.
+- Walk/run/sprint stride blending with knee flex, ankle follow-through, and foot lift.
+- Arm swing with elbow and wrist motion.
+- Additional hand-region flex to make relaxed and running hand poses more readable.
+- Forward body lean at higher speeds, jump pose, and landing compression.
+- Triangle normals are rebuilt after deformation to preserve directional shading.
+
+This is a GTA-inspired approximation for the PSP prototype, not a port of Rockstar's proprietary GTA V animation or physics engine. Exact GTA V animation clips, Euphoria behavior, and full vehicle/ragdoll physics are not included.
+
+## Performance
+
+- No city geometry generation, sector streaming, building visibility tests, or building collision checks.
+- A single six-vertex ground draw call.
+- Animation buffers are allocated once and reused.
+- Vertex deformation is throttled according to measured FPS to balance movement quality and CPU cost.
 
 ## Controls
 
@@ -45,13 +52,9 @@ PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. The test yard 
 | Triangle | Reset player |
 | Start | Exit |
 
-## Performance note
-
-The world is procedural and uses flat vertex colors rather than heavy per-building textures. Geometry is restricted to nearby streamed sectors, culled by the camera frustum and simplified by distance. Actual FPS on PPSSPP must be measured on the target device; the previous 29–30 FPS result does not guarantee the same rate with the city active.
-
 ## Run on PPSSPP
 
-Use EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP. This is a PSP Homebrew application, not a disc ISO.
+Place EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP. This is a PSP Homebrew application, not a disc ISO.
 
 ## Build
 

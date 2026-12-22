@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := all
 TARGET = GTA5PORT
-OBJS = src/main.o src/player.o src/animation.o src/render.o src/world.o
+OBJS = src/main.o src/player.o src/animation.o src/render.o
 CFLAGS = -O2 -G0 -Wall -Wextra -std=c99 -Isrc
 CXXFLAGS = $(CFLAGS)
 ASFLAGS = $(CFLAGS)
@@ -11,7 +11,7 @@ PSPSDK ?= $(PSPDEV)/psp/sdk
 BUILD_PRX = 1
 PSP_FW_VERSION = 500
 EXTRA_TARGETS = EBOOT.PBP
-PSP_EBOOT_TITLE = GTA V PORT PSP - Trevor Animation Test
+PSP_EBOOT_TITLE = GTA V PORT PSP - Character Test
 LIBS = -lpspgum -lpspgu -lpspctrl -lpspdisplay -lpspkernel -lm
 
 MODEL_HEADER = src/generated_model.h
