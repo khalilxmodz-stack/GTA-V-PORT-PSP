@@ -76,6 +76,19 @@ static void build_render_geometry(void)
     sceKernelDcacheWritebackRange(shadow_vertices, sizeof(shadow_vertices));
 }
 
+static void setup_directional_light(void)
+{
+    ScePspFVector3 direction = {-0.35f, -1.0f, -0.28f};
+
+    sceGuLight(0, GU_DIRECTIONAL, GU_DIFFUSE_AND_SPECULAR, &direction);
+    sceGuLightColor(0, GU_DIFFUSE, GU_COLOR(0.95f, 0.88f, 0.78f, 1.0f));
+    sceGuAmbient(GU_COLOR(0.42f, 0.46f, 0.54f, 1.0f));
+    sceGuColorMaterial(GU_DIFFUSE | GU_AMBIENT);
+    sceGuLightMode(GU_SINGLE_COLOR);
+    sceGuEnable(GU_LIGHTING);
+    sceGuEnable(GU_LIGHT0);
+}
+
 static void add_city_vertex(CityVertex *buffer, unsigned int *count,
                             float nx, float ny, float nz,
                             float x, float y, float z, unsigned int color,
