@@ -170,12 +170,23 @@ static void update_shooting(GameState *game, const Player *player,
     game->muzzle_flash_time = 0.055f;
     game_audio_play_gun();
 
-    dir_x = sinf(camera->yaw) * cosf(camera->pitch);
-    dir_y = -(0.075f + camera->pitch - 0.08f);
-    dir_z = cosf(camera->yaw) * cosf(camera->pitch);
     origin_x = camera->position_x;
     origin_y = camera->position_y;
     origin_z = camera->position_z;
+    /* Match the exact camera look target so the reticle and hit ray agree. */
+    dir_x = player->x + sinf(player->yaw) * 0.10f - origin_x;
+    dir_y = player->y + 1.02f - origin_y;
+    dir_z = player->z + cosf(player->yaw) * 0.10f - origin_z;
+    {
+        const float direction_length = sqrtf(dir_x * dir_x +
+                                             dir_y * dir_y +
+                                             dir_z * dir_z);
+        if (direction_length > 0.001f) {
+            dir_x /= direction_length;
+            dir_y /= direction_length;
+            dir_z /= direction_length;
+        }
+    }
 
     for (i = 0; i < GAME_NPC_COUNT; ++i) {
         const GameNpc *npc = &game->npcs[i];

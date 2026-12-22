@@ -30,15 +30,15 @@ A lightweight PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. 
 
 ## Model and performance budgets
 
-The build converts the supplied GLB models into PSP-friendly vertex arrays and RGB565 textures. Each asset has its own cap, with the repeated NPC geometry counted for every visible NPC:
+The build converts the supplied GLB models into PSP-friendly vertex arrays and RGB565 textures. Primitives sharing a material are merged into fewer render batches to keep PSP draw-call counts low. Each asset has its own cap, with the repeated NPC geometry counted for every visible NPC:
 
 | Asset | Triangle cap in scene |
 |---|---:|
 | Trevor | 3,000 |
 | Albany car | 2,300 |
 | NPC model × 3 | 2,100 |
-| AK-47 | 300 |
-| **Maximum combined budget** | **7,700** |
+| AK-47 | 600 |
+| **Maximum combined budget** | **8,000** |
 
 A model that contains fewer triangles than its cap is kept at its lower source count; the converter does not add geometry. Texture dimensions are reduced to 64–128 pixels per side. The skybox is reduced to 128×64 RGB565.
 

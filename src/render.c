@@ -196,7 +196,7 @@ static void draw_trevor(const Player *player, float fps)
     sceGuTexFilter(GU_NEAREST,GU_NEAREST);
     sceGuTexWrap(GU_REPEAT,GU_REPEAT);
     sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGB);
-    sceGuColor(0xFFFFFFFF);
+    sceGuColor(tint);
     sceGuEnable(GU_LIGHTING);
 
     for (i = 0; i < GTA_MESH_COUNT; ++i) {
@@ -238,7 +238,7 @@ static SkyVertex sky_vertices[6] __attribute__((aligned(16)));
 
 static void draw_static_model(const GtaMesh *meshes, unsigned int mesh_count,
                               float x, float y, float z, float yaw,
-                              float pitch, float scale)
+                              float pitch, float scale, unsigned int tint)
 {
     unsigned int i;
     ScePspFVector3 translation = {x, y, z};
@@ -360,7 +360,7 @@ static void draw_game_world(const Player *player, const GameState *game)
 
     draw_static_model(vehicle_meshes, VEHICLE_MESH_COUNT,
                       game->vehicle.x, 0.0f, game->vehicle.z,
-                      game->vehicle.yaw, 0.0f, 1.0f);
+                      game->vehicle.yaw, 0.0f, 0.0028f, GU_COLOR(0.32f, 0.36f, 0.40f, 1.0f));
 
     for (i = 0; i < GAME_NPC_COUNT; ++i) {
         const GameNpc *npc = &game->npcs[i];
@@ -373,7 +373,7 @@ static void draw_game_world(const Player *player, const GameState *game)
         }
         draw_static_model(npc_meshes, NPC_MESH_COUNT,
                           npc->x, npc_y, npc->z,
-                          npc->yaw, npc_pitch, npc_scale);
+                          npc->yaw, npc_pitch, 0.50f, GU_COLOR(0.88f, 0.78f, 0.68f, 1.0f));
     }
 
     if (!game->vehicle.occupied) {
@@ -381,7 +381,7 @@ static void draw_game_world(const Player *player, const GameState *game)
                           player->x + right_x * 0.22f + forward_x * 0.18f,
                           player->y + 1.18f,
                           player->z + right_z * 0.22f + forward_z * 0.18f,
-                          yaw, 0.0f, 0.48f);
+                          yaw, 0.0f, 0.48f, GU_COLOR(0.24f, 0.25f, 0.27f, 1.0f));
     }
 }
 

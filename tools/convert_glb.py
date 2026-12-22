@@ -285,6 +285,16 @@ def simplify_primitive_positions(positions, indices, target_ratio):
     return clustered_positions, reduced, best_ratio
 
 
+def merge_meshes_by_texture(meshes):
+    """Combine mesh primitives sharing a texture to reduce PSP draw calls."""
+    grouped = {}
+    for vertices, texture_index in meshes:
+        grouped.setdefault(texture_index, []).extend(vertices)
+    merged = [(vertices, texture_index)
+              for texture_index, vertices in sorted(grouped.items()) if vertices]
+    print("Merged %d source parts into %d material batches" % (len(meshes), len(merged)))
+    return merged
+
 def enforce_triangle_budget(meshes, maximum_triangles):
     """Cap the whole character to a precise triangle budget, preserving every mesh."""
     counts = [len(vertices) // 3 for vertices, _ in meshes]
@@ -407,6 +417,7 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio, tar
     if not meshes or not all_positions:
         raise ValueError("No triangle meshes were found in the GLB")
 
+    meshes = merge_meshes_by_texture(meshes)
     triangles_before_budget = sum(len(vertices) // 3 for vertices, _ in meshes)
     print("Before global budget: %d triangles" % triangles_before_budget)
     meshes = enforce_triangle_budget(meshes, target_triangles)
@@ -437,10 +448,13 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio, tar
     ]
     for index, pixels in enumerate(texture_pixels):
         emit_array(lines, "unsigned short", "%s_texture_%d_pixels" % (prefix, index), pixels)
-    lines.append("static const GtaTexture %s_textures[] = {" % prefix)
-    for index, (width, height) in enumerate(texture_sizes):
-        lines.append("    {%d, %d, %s_texture_%d_pixels}," % (width, height, prefix, index))
-    lines.extend(["};", ""])
+    if texture_sizes:
+        lines.append("static const GtaTexture %s_textures[] = {" % prefix)
+        for index, (width, height) in enumerate(texture_sizes):
+            lines.append("    {%d, %d, %s_texture_%d_pixels}," % (width, height, prefix, index))
+        lines.extend(["};", ""])
+    else:
+        lines.extend(["static const GtaTexture %s_textures[1] = {{0, 0, 0}};" % prefix, ""])
     for mesh_index, (vertices, _) in enumerate(meshes):
         lines.append("static const GtaVertex %s_mesh_%d_vertices[%d] __attribute__((aligned(16))) = {" %
                      (prefix, mesh_index, len(vertices)))
