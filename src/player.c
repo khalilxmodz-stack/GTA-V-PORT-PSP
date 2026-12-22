@@ -227,11 +227,9 @@ static int camera_ray_box(float ox, float oy, float oz,
     return 1;
 }
 
-static void camera_clip_against_world(const Player *player,
-                                      float target_x, float target_y, float target_z,
+static void camera_clip_against_world(float target_x, float target_y, float target_z,
                                       float *camera_x, float *camera_y, float *camera_z)
 {
-    CollisionBox box;
     float dx = *camera_x - target_x;
     float dy = *camera_y - target_y;
     float dz = *camera_z - target_z;
@@ -309,7 +307,7 @@ static void update_camera(Player *player, GameCamera *camera,
     target_x = player->x;
     target_y = player->y + 1.02f;
     target_z = player->z;
-    camera_clip_against_world(player, target_x, target_y, target_z,
+    camera_clip_against_world(target_x, target_y, target_z,
                               &desired_x, &desired_y, &desired_z);
 
     if (!camera->initialized) {
