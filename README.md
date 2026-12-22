@@ -5,7 +5,7 @@ A PSP Homebrew driving and third-person combat prototype built with PSPSDK and t
 ## Current test scene
 
 - Trevor is built at a 5,000-triangle cap.
-- The Albany GLB contains 115,966 source triangles. The full source geometry is preserved instead of being reduced to the previous 10,000-triangle cap.
+- The Albany GLB declares 115,966 triangles across all mesh resources. Its active scene hierarchy instantiates 97,690 triangles (14,654 chassis + 20,759 per wheel); all active scene triangles are preserved instead of being reduced to the previous 10,000-triangle cap. The remaining 18,276 triangles belong to unreferenced mesh resources and are not part of the rendered car.
 - The four named wheel groups are extracted from the GLB hierarchy and emitted as separate mesh batches, so they can steer, spin, and move independently.
 - Three ramps are placed around the starting vehicle: one large launch ramp, one small ramp, and one medium ramp.
 - A large saturated blue ground plane remains centred on the player.

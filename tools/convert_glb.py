@@ -402,6 +402,18 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio,
         texture_sizes.append((width, height))
         texture_pixels.append(to_rgb565(rgb))
 
+    declared_mesh_triangles = 0
+    accessors = document.get("accessors", [])
+    for source_mesh in document.get("meshes", []):
+        for source_primitive in source_mesh.get("primitives", []):
+            if source_primitive.get("mode", 4) != 4:
+                continue
+            if "indices" in source_primitive:
+                declared_mesh_triangles += accessors[source_primitive["indices"]]["count"] // 3
+            else:
+                position_accessor = source_primitive["attributes"]["POSITION"]
+                declared_mesh_triangles += accessors[position_accessor]["count"] // 3
+
     texture_lookup = [texture.get("source", -1) for texture in document.get("textures", [])]
     body_parts, wheel_parts = [], [[] for _ in wheel_roots]
     all_positions = []
@@ -489,7 +501,8 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio,
     triangle_total = sum(len(vertices) // 3
                          for collection in collections
                          for vertices, _ in collection)
-    print("Source GLB triangle count: %d" % source_triangles)
+    print("GLB total mesh-data triangles: %d" % declared_mesh_triangles)
+    print("Instantiated scene triangle count: %d" % source_triangles)
     print("Before global budget: %d triangles" % triangle_total)
 
     if triangle_total > target_triangles:
