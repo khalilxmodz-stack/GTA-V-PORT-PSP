@@ -67,12 +67,14 @@ void animation_deform_vertices(const GtaVertex *source,
     const float landing_crouch = land * 0.14f;
     RotationX leg[2], knee[2], ankle[2], arm[2], elbow[2], head;
     RotationX jump_leg[2], jump_arm[2];
+    float cycle_values[2];
     unsigned int side_index, i;
 
     /* Calculate virtual joint rotations once per frame. */
     for (side_index = 0; side_index < 2; ++side_index) {
         const float side_phase = phase + (side_index == 0 ? 0.0f : ANIM_PI);
         const float cycle = sinf(side_phase);
+        cycle_values[side_index] = cycle;
         const float opposite_cycle = sinf(side_phase + ANIM_PI);
         const float knee_flex = fmaxf(0.0f, -cycle) *
                                 (0.12f + 0.18f * run + 0.29f * sprint) * gait;
@@ -99,6 +101,7 @@ void animation_deform_vertices(const GtaVertex *source,
         const float z = src->z;
         const float lateral = fabsf(src->x);
         const unsigned int side = src->x < 0.0f ? 0U : 1U;
+        const float cycle = cycle_values[side];
         float y = original_y;
         float out_z = z;
         float arm_weight, leg_weight;
