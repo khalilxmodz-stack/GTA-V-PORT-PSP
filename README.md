@@ -1,27 +1,35 @@
-# GTA V PORT PSP — Low-Poly Trevor Performance Build
+# GTA V PORT PSP — Procedural Mini City
 
-PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer.
+PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. The test yard has been replaced with a streamed procedural city block system.
 
-## Trevor asset optimization
+## City and environment
 
-- Convert the static GLB model into PSP-friendly triangle arrays.
-- Reduce polygon count using spatial vertex clustering. The converter targets 55% of source triangles while preserving UV coordinates and triangle winding.
-- Small primitives below 500 triangles are left unchanged to avoid destroying small details.
-- Downscale embedded textures to a maximum dimension of 128 pixels and pack as RGB565.
-- Generate per-triangle normals after simplification for directional lighting.
-- Report original and retained triangle counts for each mesh primitive in the GitHub Actions log.
+- Large terrain tiles streamed in a 5x5 sector grid around Trevor.
+- Interconnected asphalt roads with broken yellow centre lines.
+- Raised concrete sidewalks beside the streets.
+- Four low-poly buildings and two streetlights per sector.
+- Procedural building heights and warm/cool facade color palettes.
+- Dark window panels, roof colors and directional sunlight.
+- Blue sky clear color with atmospheric fog fading the far skyline.
+- Lightweight streetlamp poles and warm lamp heads.
 
-## Runtime
+## Streaming and visibility
 
-- Texture filtering uses nearest-neighbour sampling to reduce filtering cost on PSP-class hardware.
-- Adaptive procedural animation update rate remains independent from the fixed 60 Hz physics loop.
-- Directional light and ambient fill.
-- Lightweight contact shadow under Trevor.
-- Three low-poly props share render bounds with capsule and camera colliders.
-- On-screen FPS counter.
-- Third-person camera with spring smoothing, orbit, pitch, sprint FOV and obstruction tests.
-- Capsule player collision with floor, perimeter walls and test props.
-- Walk, run, sprint, jump-rise, jump-fall and landing states.
+- Sector size: 64 world units.
+- Stream radius: 2 sectors (5x5 loaded sectors).
+- As Trevor crosses a sector boundary, distant sectors are replaced by nearby sectors.
+- Frustum culling rejects buildings behind/outside the camera view.
+- Three building LOD levels: detailed facade/windows, simple low-poly box, distant billboard.
+- Far building rendering is limited to 178 world units.
+- Road and sidewalk geometry is cached and submitted as one colored-vertex batch.
+- City buildings are grouped into three batched LOD draw calls.
+
+## Character and collision
+
+- Trevor remains at 8,000 triangles with his existing animation and textures.
+- Capsule collision uses the streamed building boxes.
+- Camera obstruction checks use the same streamed collision boxes.
+- Movement, run, sprint, jump and landing behavior is retained.
 
 ## Controls
 
@@ -37,17 +45,17 @@ PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer.
 | Triangle | Reset player |
 | Start | Exit |
 
-## Current limitations
+## Performance note
 
-Trevor's source GLB has no skeleton or animation clips, so arm/leg motion remains procedural. Polygon reduction is a conservative spatial-clustering approximation rather than a full artist-authored retopology. Texture detail is reduced to 128 px. The real GTA V map and its collision are not integrated yet.
+The world is procedural and uses flat vertex colors rather than heavy per-building textures. Geometry is restricted to nearby streamed sectors, culled by the camera frustum and simplified by distance. Actual FPS on PPSSPP must be measured on the target device; the previous 29–30 FPS result does not guarantee the same rate with the city active.
 
 ## Run on PPSSPP
 
-Use EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP. This is a PSP Homebrew executable, not a disc ISO.
+Use EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP. This is a PSP Homebrew application, not a disc ISO.
 
 ## Build
 
-Use the pspdev/pspdev container with PSPSDK. Run make clean then make. The generated model is rebuilt from models/trevor_gta_5.glb with 128 px textures and a 0.55 triangle retention target. GitHub Actions publishes EBOOT.PBP and GTA5PORT.elf.
+Use the pspdev/pspdev container with PSPSDK. Run make clean then make. GitHub Actions publishes EBOOT.PBP and GTA5PORT.elf.
 
 ## Model attribution
 
