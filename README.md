@@ -1,16 +1,16 @@
-# GTA V PORT PSP — Trevor Movement Prototype
+# GTA V PORT PSP — Trevor Animation Prototype
 
-A PSP Homebrew movement prototype built with PSPSDK and the PSP Graphics Utility (GU). It uses a simple test floor and the Trevor GLB model already present in the models directory.
+A PSP Homebrew prototype using PSPSDK and the PSP Graphics Utility (GU). It currently uses a simple test floor and the Trevor GLB model in the models directory.
 
 ## Current prototype
 
-- PSP native executable (EBOOT.PBP) for PPSSPP and compatible PSP homebrew environments.
-- GLB conversion into PSP-friendly static triangle arrays.
+- PSP Homebrew executable (EBOOT.PBP) for PPSSPP and compatible PSP environments.
+- Trevor GLB converted to PSP-friendly static triangle arrays.
 - Embedded PNG textures resized to a maximum of 256 pixels on the longest side and packed as RGB565.
-- Third-person follow camera.
+- Spring-damped, over-the-shoulder third-person camera with smooth recentering, orbit, pitch and zoom.
 - Analog-stick and D-pad movement relative to camera direction.
 - Accelerated walking, sprinting, jumping, gravity, ground contact and smooth turning.
-- Procedural body bob and lean for idle, walking, running and jumping.
+- Procedural spatially weighted arm, forearm, leg and knee motion, plus torso bounce and subtle head motion.
 - Fixed 60 Hz player-physics update with frame-time clamping.
 - Simple green test floor and grid. The GTA V map, vehicles and weapons are not included yet.
 
@@ -21,26 +21,28 @@ A PSP Homebrew movement prototype built with PSPSDK and the PSP Graphics Utility
 | Analog stick / D-pad | Move |
 | Circle | Run |
 | Cross | Jump |
-| L trigger | Rotate camera left |
-| R trigger | Rotate camera right |
+| L / R trigger | Orbit camera |
+| Hold Select + D-pad up/down | Look up/down |
+| Square | Zoom camera closer |
 | Triangle | Reset player |
 | Start | Exit |
 
+## Model animation limitation
+
+The supplied models/trevor_gta_5.glb contains seven static mesh parts and embedded textures, but no glTF skin, skeleton, or animation clips. This version uses a lightweight procedural spatial rig: vertices around the arm and leg regions are transformed with independent swing, elbow, and knee motion. It is an approximation, not the original GTA V motion-capture animation. A properly rigged Trevor model with animation clips is still needed for exact limb deformation.
+
+## Run on PPSSPP
+
+This is a PSP Homebrew application, so its correct executable format is EBOOT.PBP, not a disc ISO. Put it at:
+
+PSP/GAME/GTAVPORT/EBOOT.PBP
+
+Then open PPSSPP and launch it from the Games list. Renaming a PBP file to .iso does not convert it into a valid PSP disc image.
+
 ## Build
 
-Use the pspdev/pspdev development container with PSPSDK. Run make clean, then make. The generated EBOOT.PBP is placed in the repository root. GitHub Actions also builds it and uploads the executable as the GTA-V-PORT-PSP-EBOOT artifact.
-
-## Model animation note
-
-The supplied models/trevor_gta_5.glb contains seven static mesh parts and embedded textures, but no glTF skin, skeleton or animation clips. The current prototype therefore uses procedural whole-body motion (bobbing and leaning) while moving. It does not yet animate the legs and arms independently. A rigged Trevor model or a separately licensed animation source is required for a full walk/run/jump animation cycle.
+Use the pspdev/pspdev development container with PSPSDK. Run make clean, then make. The generated EBOOT.PBP is placed in the repository root. GitHub Actions builds and uploads it as the GTA-V-PORT-PSP-EBOOT artifact.
 
 ## Model attribution
 
 The Trevor model is attributed in its GLB metadata to Guestfvx0008 (Sketchfab: Trevoncuz2.0) and is marked Creative Commons Attribution 4.0 (CC BY 4.0). Source: https://sketchfab.com/3d-models/trevor-gta-5-6ee8293840564af6980b955a740aec51
-
-## Next work
-
-1. Replace procedural whole-body motion with a rigged animation set.
-2. Add better character collision shapes and step handling.
-3. Add the real map in streamed sectors.
-4. Add vehicles and vehicle physics.

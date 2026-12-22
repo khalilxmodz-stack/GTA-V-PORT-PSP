@@ -1,19 +1,33 @@
 #include "render.h"
+
 #include <math.h>
+#include <malloc.h>
+#include <stdlib.h>
+#include <string.h>
 #include <pspgu.h>
 #include <pspgum.h>
 #include <pspdisplay.h>
+#include <pspkernel.h>
+
 #include "generated_model.h"
+#include "animation.h"
+
 #define DISPLAY_WIDTH 480
 #define DISPLAY_HEIGHT 272
 #define BUFFER_WIDTH 512
+
 static unsigned int __attribute__((aligned(16))) display_list[262144];
+static GtaVertex *animated_mesh_vertices[GTA_MESH_COUNT];
+
 typedef struct { float x, y, z; } FloorVertex;
+
 static const FloorVertex floor_vertices[] = {
     {-42.0f, 0.0f, -42.0f}, {-42.0f, 0.0f, 42.0f}, {42.0f, 0.0f, 42.0f},
     {-42.0f, 0.0f, -42.0f}, {42.0f, 0.0f, 42.0f}, {42.0f, 0.0f, -42.0f}
 };
+
 static FloorVertex grid_vertices[84 * 2];
+
 static void build_floor_grid(void)
 {
     int i, count = 0;
@@ -24,6 +38,7 @@ static void build_floor_grid(void)
         grid_vertices[count++] = (FloorVertex){40.0f, 0.012f, (float)i};
     }
 }
+
 static void draw_test_floor(void)
 {
     sceGuDisable(GU_TEXTURE_2D);
@@ -34,46 +49,72 @@ static void draw_test_floor(void)
     sceGuColor(GU_COLOR(0.34f, 0.42f, 0.34f, 1.0f));
     sceGuDrawArray(GU_LINES, GU_VERTEX_32BITF | GU_TRANSFORM_3D, 84, 0, grid_vertices);
 }
+
+static void allocate_animation_buffers(void)
+{
+    unsigned int i;
+    memset(animated_mesh_vertices, 0, sizeof(animated_mesh_vertices));
+
+    for (i = 0; i < GTA_MESH_COUNT; ++i) {
+        const size_t bytes = sizeof(GtaVertex) * gta_meshes[i].vertex_count;
+        animated_mesh_vertices[i] = (GtaVertex *)memalign(16, bytes);
+        if (animated_mesh_vertices[i] != 0)
+            memcpy(animated_mesh_vertices[i], gta_meshes[i].vertices, bytes);
+    }
+}
+
+static void release_animation_buffers(void)
+{
+    unsigned int i;
+    for (i = 0; i < GTA_MESH_COUNT; ++i) {
+        if (animated_mesh_vertices[i] != 0) {
+            free(animated_mesh_vertices[i]);
+            animated_mesh_vertices[i] = 0;
+        }
+    }
+}
+
 static void draw_trevor(const Player *player)
 {
     unsigned int i;
-    float bob = 0.0f, lean = 0.0f;
-    ScePspFVector3 translation;
-    ScePspFVector3 scale = {1.0f, 1.0f, 1.0f};
-    if (player->movement_state == 0) {
-        bob = sinf(player->animation_time * 1.8f) * 0.008f;
-    } else if (player->movement_state == 1) {
-        bob = fabsf(sinf(player->animation_time)) * 0.035f;
-        lean = 0.025f;
-    } else if (player->movement_state == 2) {
-        bob = fabsf(sinf(player->animation_time)) * 0.060f;
-        lean = 0.075f;
-    } else {
-        lean = -0.025f;
-    }
-    translation.x = player->x;
-    translation.y = player->y + bob;
-    translation.z = player->z;
+
     sceGumMatrixMode(GU_MODEL);
     sceGumPushMatrix();
     sceGumLoadIdentity();
-    sceGumTranslate(&translation);
-    sceGumRotateY(player->yaw);
-    sceGumRotateX(lean);
-    if (!player->grounded) {
-        scale.y = 1.025f;
-        scale.x = 0.985f;
-        scale.z = 0.985f;
+
+    {
+        ScePspFVector3 translation = {player->x, player->y, player->z};
+        ScePspFVector3 scale = {1.0f, 1.0f, 1.0f};
+        sceGumTranslate(&translation);
+        sceGumRotateY(player->yaw);
+        if (!player->grounded) {
+            scale.y = 1.018f;
+            scale.x = 0.992f;
+            scale.z = 0.992f;
+        }
+        sceGumScale(&scale);
     }
-    sceGumScale(&scale);
+
     sceGuEnable(GU_TEXTURE_2D);
     sceGuTexMode(GU_PSM_5650, 0, 0, GU_FALSE);
     sceGuTexFilter(GU_LINEAR, GU_LINEAR);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
     sceGuColor(0xFFFFFFFF);
+
     for (i = 0; i < GTA_MESH_COUNT; ++i) {
         const GtaMesh *mesh = &gta_meshes[i];
+        const GtaVertex *draw_vertices = mesh->vertices;
+        GtaVertex *animated = animated_mesh_vertices[i];
+
+        if (animated != 0) {
+            animation_deform_vertices(mesh->vertices, animated,
+                                      mesh->vertex_count, player);
+            sceKernelDcacheWritebackRange(animated,
+                                          sizeof(GtaVertex) * mesh->vertex_count);
+            draw_vertices = animated;
+        }
+
         if (mesh->texture != 0) {
             sceGuEnable(GU_TEXTURE_2D);
             sceGuTexImage(0, mesh->texture->width, mesh->texture->height,
@@ -82,13 +123,16 @@ static void draw_trevor(const Player *player)
         } else {
             sceGuDisable(GU_TEXTURE_2D);
         }
+
         sceGuDrawArray(GU_TRIANGLES,
                        GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-                       mesh->vertex_count, 0, mesh->vertices);
+                       mesh->vertex_count, 0, draw_vertices);
     }
+
     sceGuDisable(GU_TEXTURE_2D);
     sceGumPopMatrix();
 }
+
 int render_init(void)
 {
     sceGuInit();
@@ -108,39 +152,50 @@ int render_init(void)
     sceGuFinish();
     sceGuSync(0, 0);
     sceGuDisplay(GU_DISPLAY_ON);
+
     build_floor_grid();
+    allocate_animation_buffers();
     return 0;
 }
+
 void render_frame(const Player *player, const GameCamera *camera)
 {
     ScePspFVector3 eye, target, up = {0.0f, 1.0f, 0.0f};
-    eye.x = player->x + sinf(camera->yaw) * camera->distance;
-    eye.y = player->y + camera->height;
-    eye.z = player->z - cosf(camera->yaw) * camera->distance;
-    target.x = player->x;
-    target.y = player->y + 0.92f;
-    target.z = player->z;
+
+    eye.x = camera->position_x;
+    eye.y = camera->position_y;
+    eye.z = camera->position_z;
+    target.x = player->x + sinf(player->yaw) * 0.10f;
+    target.y = player->y + 1.02f;
+    target.z = player->z + cosf(player->yaw) * 0.10f;
+
     sceGuStart(GU_DIRECT, display_list);
     sceGuClearColor(GU_COLOR(0.28f, 0.37f, 0.42f, 1.0f));
     sceGuClearDepth(0);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
+
     sceGumMatrixMode(GU_PROJECTION);
     sceGumLoadIdentity();
-    sceGumPerspective(58.0f, 16.0f / 9.0f, 0.10f, 120.0f);
+    sceGumPerspective(camera->fov, 16.0f / 9.0f, 0.10f, 120.0f);
+
     sceGumMatrixMode(GU_VIEW);
     sceGumLoadIdentity();
     sceGumLookAt(&eye, &target, &up);
+
     sceGumMatrixMode(GU_MODEL);
     sceGumLoadIdentity();
     sceGuDisable(GU_FOG);
     draw_test_floor();
     draw_trevor(player);
+
     sceGuFinish();
     sceGuSync(0, 0);
     sceDisplayWaitVblankStart();
     sceGuSwapBuffers();
 }
+
 void render_shutdown(void)
 {
+    release_animation_buffers();
     sceGuTerm();
 }
