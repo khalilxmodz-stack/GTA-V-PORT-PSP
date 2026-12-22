@@ -1,16 +1,15 @@
-# GTA V PORT PSP — Driving & Vehicle Physics Test
+# GTA V PORT PSP — Advanced Vehicle Physics Test
 
-A compact PSP Homebrew driving and third-person combat prototype built with PSPSDK and the GU/GUM renderer. The current test scene deliberately removes NPCs and focuses on the Albany car, Trevor, an AK-47, a vivid blue ground plane, and three driveable test ramps.
+A PSP Homebrew driving and third-person combat prototype built with PSPSDK and the GU/GUM renderer. The current scene focuses on Trevor, the Albany vehicle, four independently animated wheels, a saturated blue ground plane, three driveable ramps, and solid concrete test barriers. NPCs are removed from the runtime scene.
 
 ## Current test scene
 
-- One drivable Albany vehicle, converted with a 10,000-triangle cap.
-- NPCs are removed from the runtime scene and are no longer built or rendered.
-- A large saturated blue ground plane remains centred on the player to avoid losing the floor while moving.
+- Trevor is built at a 5,000-triangle cap.
+- The Albany GLB contains 115,966 source triangles. The full source geometry is preserved instead of being reduced to the previous 10,000-triangle cap.
+- The four named wheel groups are extracted from the GLB hierarchy and emitted as separate mesh batches, so they can steer, spin, and move independently.
 - Three ramps are placed around the starting vehicle: one large launch ramp, one small ramp, and one medium ramp.
-- The ramp collision surface is sampled under four wheel positions. The vehicle body pitches and rolls with the sampled slope.
-- The vehicle can leave a ramp, travel through the air under gravity, and land with a short suspension-compression response.
-- The player can still walk, run, sprint, jump, aim, and fire while outside the car.
+- A large saturated blue ground plane remains centred on the player.
+- Concrete barriers are visible in the test lane and use oriented-box collision response.
 
 ## Driving and controls
 
@@ -30,11 +29,20 @@ The shoulder controls change meaning by mode: L1/R1 aim and fire on foot, but br
 
 ## Vehicle physics
 
-The driving model now includes speed-sensitive steering, a softened steering rack at high speed, acceleration and drag, braking, reverse, lateral tire grip, handbrake slip, ramp grade forces, four-wheel ground sampling, airborne gravity, ramp take-off, landing detection, and a brief suspension-compression response. The chase camera moves farther back as speed increases.
+The vehicle simulation now includes:
+
+- Four independent wheel states with wheel spin, front-wheel steering, suspension travel, spring force, damping, and per-wheel ground samples.
+- Speed-sensitive steering with softer steering lock at high speed.
+- Tire lateral grip, slip, handbrake drift, and increased grip while braking.
+- Ramp grade force, four-wheel terrain sampling, air gravity, take-off from a ramp lip, air pitch/roll control, landing detection, and suspension compression.
+- Collision against concrete barriers with position correction, velocity reflection, speed loss, and camera shake.
+- A chase camera that moves with speed and reacts subtly to impacts and landings.
+
+The aiming camera now moves to the left shoulder, gets closer to the player, and narrows its field of view while L1 is held.
 
 Entering and exiting the car uses a timed character transition with a reach/crouch pose rather than instantly hiding or moving the player.
 
-This is a PSP-friendly custom approximation, not a port of GTA V's proprietary vehicle physics, Euphoria, or deformation system. It is designed to make the ramp-driving test substantially more physical while keeping the computation lightweight.
+This is a PSP-friendly custom approximation, not a port of GTA V's proprietary vehicle physics, Euphoria, or deformation system. Full source car geometry is retained, while the renderer batches each material group and skips separate wheel detail when the car is far away.
 
 ## Aiming and animation
 
@@ -45,7 +53,7 @@ This is a PSP-friendly custom approximation, not a port of GTA V's proprietary v
 
 ## Build
 
-The GitHub Actions workflow uses the pspdev toolchain plus Python, Pillow, and FFmpeg. It converts the Trevor, vehicle, and AK-47 GLB assets into PSP-friendly C headers, converts the skybox and sound effects, and builds EBOOT.PBP plus GTA5PORT.elf.
+The GitHub Actions workflow uses the pspdev toolchain plus Python, Pillow, and FFmpeg. It converts Trevor, the full Albany body plus four wheel groups, and the AK-47 GLB assets into PSP-friendly C headers, converts the skybox and sound effects, and builds EBOOT.PBP plus GTA5PORT.elf.
 
 Place EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP in PPSSPP or on a PSP memory stick. This is a Homebrew PBP, not a disc ISO.
 
