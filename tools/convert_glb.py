@@ -347,25 +347,78 @@ def enforce_triangle_budget(meshes, maximum_triangles):
     return reduced_meshes
 
 
-def convert(input_path, output_path, maximum_texture, target_triangle_ratio, target_triangles, prefix):
+def emit_mesh_collection(lines, prefix, label, meshes, texture_count):
+    if not meshes:
+        lines.append("static const GtaMesh %s_%s_meshes[1] = {{0, 0, 0}};" % (prefix, label))
+        lines.append("#define %s_%s_MESH_COUNT 0" % (prefix.upper(), label.upper()))
+        return
+    for mesh_index, (vertices, _) in enumerate(meshes):
+        symbol = ("%s_mesh_%d_vertices" % (prefix, mesh_index) if label == "body"
+                  else "%s_%s_mesh_%d_vertices" % (prefix, label, mesh_index))
+        lines.append("static const GtaVertex %s[%d] __attribute__((aligned(16))) = {" %
+                     (symbol, len(vertices)))
+        for u, v, nx, ny, nz, x, y, z in vertices:
+            lines.append("    {%.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff}," %
+                         (u, v, nx, ny, nz, x, y, z))
+        lines.extend(["};", ""])
+    array_name = "%s_meshes" % prefix if label == "body" else "%s_%s_meshes" % (prefix, label)
+    count_name = "%s_MESH_COUNT" % prefix.upper() if label == "body" else "%s_%s_MESH_COUNT" % (prefix.upper(), label.upper())
+    lines.append("static const GtaMesh %s[] = {" % array_name)
+    for index, (vertices, image_index) in enumerate(meshes):
+        symbol = ("%s_mesh_%d_vertices" % (prefix, index) if label == "body"
+                  else "%s_%s_mesh_%d_vertices" % (prefix, label, index))
+        texture_ref = ("&%s_textures[%d]" % (prefix, image_index)
+                       if 0 <= image_index < texture_count else "0")
+        lines.append("    {%s, %d, %s}," % (symbol, len(vertices), texture_ref))
+    lines.extend(["};", "#define %s (sizeof(%s) / sizeof(%s[0]))" %
+                  (count_name, array_name, array_name), ""])
+
+
+def convert(input_path, output_path, maximum_texture, target_triangle_ratio,
+            target_triangles, prefix, separate_wheels=False):
     document, binary = read_glb(input_path)
     world_matrices = build_world_matrices(document)
+    nodes = document.get("nodes", [])
+    parents = [-1] * len(nodes)
+    for parent_index, node in enumerate(nodes):
+        for child_index in node.get("children", []):
+            parents[child_index] = parent_index
+
+    wheel_roots = [index for index, node in enumerate(nodes)
+                   if node.get("name", "").strip().lower() == "wheel"] if separate_wheels else []
+    if separate_wheels and len(wheel_roots) != 4:
+        raise ValueError("Expected exactly four named wheel nodes, found %d" % len(wheel_roots))
+    wheel_lookup = {node_index: wheel_index
+                    for wheel_index, node_index in enumerate(wheel_roots)}
+    wheel_pivots = [world_matrices[index][12:15] for index in wheel_roots]
+
     texture_pixels, texture_sizes = [], []
     for image in document.get("images", []):
         view = document["bufferViews"][image["bufferView"]]
         start = view.get("byteOffset", 0)
-        png = binary[start:start + view["byteLength"]]
-        width, height, rgb = decode_image(png)
+        image_data = binary[start:start + view["byteLength"]]
+        width, height, rgb = decode_image(image_data)
         width, height, rgb = resize_rgb(width, height, rgb, maximum_texture)
         texture_sizes.append((width, height))
         texture_pixels.append(to_rgb565(rgb))
 
     texture_lookup = [texture.get("source", -1) for texture in document.get("textures", [])]
-    meshes, all_positions = [], []
-    for node_index, node in enumerate(document.get("nodes", [])):
+    body_parts, wheel_parts = [], [[] for _ in wheel_roots]
+    all_positions = []
+    source_triangles = 0
+
+    for node_index, node in enumerate(nodes):
         if "mesh" not in node:
             continue
         source_mesh = document["meshes"][node["mesh"]]
+        wheel_index = None
+        ancestor = node_index
+        while ancestor >= 0:
+            if ancestor in wheel_lookup:
+                wheel_index = wheel_lookup[ancestor]
+                break
+            ancestor = parents[ancestor]
+
         for primitive in source_mesh.get("primitives", []):
             if primitive.get("mode", 4) != 4:
                 continue
@@ -373,10 +426,22 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio, tar
             positions = accessor_values(document, binary, attributes["POSITION"])
             texcoords = (accessor_values(document, binary, attributes["TEXCOORD_0"])
                          if "TEXCOORD_0" in attributes else [(0.0, 0.0)] * len(positions))
-            indices = ([v[0] for v in accessor_values(document, binary, primitive["indices"])]
+            indices = ([value[0] for value in accessor_values(document, binary, primitive["indices"])]
                        if "indices" in primitive else list(range(len(positions))))
-            transformed = [transform_position(world_matrices[node_index], p) for p in positions]
+            transformed = [transform_position(world_matrices[node_index], point)
+                           for point in positions]
             all_positions.extend(transformed)
+            source_triangles += len(indices) // 3
+
+            if wheel_index is None:
+                geometry_positions = transformed
+            else:
+                pivot = wheel_pivots[wheel_index]
+                geometry_positions = [
+                    (point[0] - pivot[0], point[1] - pivot[1], point[2] - pivot[2])
+                    for point in transformed
+                ]
+
             material_index = primitive.get("material", -1)
             image_index = -1
             if material_index >= 0:
@@ -387,7 +452,7 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio, tar
                     image_index = texture_lookup[texture_ref]
 
             simplified_positions, triangles, kept_ratio = simplify_primitive_positions(
-                transformed, indices, target_triangle_ratio)
+                geometry_positions, indices, target_triangle_ratio)
             vertices = []
             for triangle in triangles:
                 i0, i1, i2 = triangle
@@ -404,35 +469,56 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio, tar
                     nx, ny, nz = nx / normal_length, ny / normal_length, nz / normal_length
                 else:
                     nx, ny, nz = 0.0, 1.0, 0.0
-                for index in triangle:
-                    x, y, z = simplified_positions[index]
-                    u, v = texcoords[index]
+                for vertex_index in triangle:
+                    x, y, z = simplified_positions[vertex_index]
+                    u, v = texcoords[vertex_index]
                     vertices.append((float(u), float(v), nx, ny, nz, x, y, z))
             if vertices:
-                original_triangles = max(1, len(indices) // 3)
-                meshes.append((vertices, image_index))
-                print("  primitive: %d -> %d triangles (%.1f%% kept)" %
-                      (original_triangles, len(vertices) // 3, kept_ratio * 100.0))
+                original_count = max(1, len(indices) // 3)
+                if wheel_index is None:
+                    body_parts.append((vertices, image_index))
+                else:
+                    wheel_parts[wheel_index].append((vertices, image_index))
 
-    if not meshes or not all_positions:
+    if not body_parts and not any(wheel_parts):
         raise ValueError("No triangle meshes were found in the GLB")
 
-    meshes = merge_meshes_by_texture(meshes)
-    triangles_before_budget = sum(len(vertices) // 3 for vertices, _ in meshes)
-    print("Before global budget: %d triangles" % triangles_before_budget)
-    meshes = enforce_triangle_budget(meshes, target_triangles)
+    body_meshes = merge_meshes_by_texture(body_parts)
+    merged_wheels = [merge_meshes_by_texture(parts) for parts in wheel_parts]
+    collections = [body_meshes] + merged_wheels if separate_wheels else [body_meshes]
+    triangle_total = sum(len(vertices) // 3
+                         for collection in collections
+                         for vertices, _ in collection)
+    print("Source GLB triangle count: %d" % source_triangles)
+    print("Before global budget: %d triangles" % triangle_total)
 
-    min_x = min(p[0] for p in all_positions)
-    max_x = max(p[0] for p in all_positions)
-    min_y = min(p[1] for p in all_positions)
-    max_y = max(p[1] for p in all_positions)
-    min_z = min(p[2] for p in all_positions)
-    max_z = max(p[2] for p in all_positions)
+    if triangle_total > target_triangles:
+        sizes = [len(collection) for collection in collections]
+        flat_meshes = [mesh for collection in collections for mesh in collection]
+        reduced = enforce_triangle_budget(flat_meshes, target_triangles)
+        cursor = 0
+        collections = []
+        for collection_size in sizes:
+            collections.append(reduced[cursor:cursor + collection_size])
+            cursor += collection_size
+        if cursor != len(reduced):
+            raise ValueError("Unable to split the triangle budget across wheel groups")
+        body_meshes = collections[0]
+        merged_wheels = collections[1:]
+    else:
+        print("Global triangle budget: %d / %d (source geometry preserved)" %
+              (triangle_total, target_triangles))
+
+    min_x = min(point[0] for point in all_positions)
+    max_x = max(point[0] for point in all_positions)
+    min_y = min(point[1] for point in all_positions)
+    max_y = max(point[1] for point in all_positions)
+    min_z = min(point[2] for point in all_positions)
+    max_z = max(point[2] for point in all_positions)
     center_x = (min_x + max_x) * 0.5
     center_z = (min_z + max_z) * 0.5
 
-    guard = (prefix.upper() + "_GENERATED_MODEL_H")
-    count_macro = prefix.upper() + "_MESH_COUNT"
+    guard = prefix.upper() + "_GENERATED_MODEL_H"
     lines = [
         "/* Generated by tools/convert_glb.py. Do not edit by hand. */",
         "#ifndef " + guard,
@@ -455,30 +541,41 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio, tar
         lines.extend(["};", ""])
     else:
         lines.extend(["static const GtaTexture %s_textures[1] = {{0, 0, 0}};" % prefix, ""])
-    for mesh_index, (vertices, _) in enumerate(meshes):
-        lines.append("static const GtaVertex %s_mesh_%d_vertices[%d] __attribute__((aligned(16))) = {" %
-                     (prefix, mesh_index, len(vertices)))
-        for u, v, nx, ny, nz, x, y, z in vertices:
-            lines.append("    {%.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff, %.6ff}," %
-                         (u, v, nx, ny, nz, x - center_x, y - min_y, z - center_z))
+
+    normalized_body = []
+    for vertices, texture_index in body_meshes:
+        normalized = [(u, v, nx, ny, nz, x - center_x, y - min_y, z - center_z)
+                      for u, v, nx, ny, nz, x, y, z in vertices]
+        normalized_body.append((normalized, texture_index))
+    emit_mesh_collection(lines, prefix, "body", normalized_body, len(texture_sizes))
+
+    if separate_wheels:
+        for wheel_index, collection in enumerate(merged_wheels):
+            emit_mesh_collection(lines, prefix, "wheel_%d" % wheel_index,
+                                 collection, len(texture_sizes))
+        lines.append("static const float %s_wheel_pivots[4][3] = {" % prefix)
+        for pivot in wheel_pivots:
+            lines.append("    {%.6ff, %.6ff, %.6ff}," %
+                         (pivot[0] - center_x, pivot[1] - min_y, pivot[2] - center_z))
         lines.extend(["};", ""])
-    lines.append("static const GtaMesh %s_meshes[] = {" % prefix)
-    for index, (vertices, image_index) in enumerate(meshes):
-        texture_ref = ("&%s_textures[%d]" % (prefix, image_index)
-                       if 0 <= image_index < len(texture_sizes) else "0")
-        lines.append("    {%s_mesh_%d_vertices, %d, %s}," %
-                     (prefix, index, len(vertices), texture_ref))
-    lines.append("};")
-    lines.append("#define %s (sizeof(%s_meshes) / sizeof(%s_meshes[0]))" %
-                 (count_macro, prefix, prefix))
+
+    count_macro = prefix.upper() + "_SOURCE_TRIANGLES"
+    actual_triangles = sum(len(vertices) // 3
+                           for collection in ([body_meshes] + merged_wheels
+                                              if separate_wheels else [body_meshes])
+                           for vertices, _ in collection)
+    lines.append("#define %s %d" % (count_macro, actual_triangles))
     lines.append("#endif")
+
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     Path(output_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    triangles = sum(len(vertices) // 3 for vertices, _ in meshes)
-    print("Converted %d mesh parts, %d triangles, %d textures -> %s" %
-          (len(meshes), triangles, len(texture_pixels), output_path))
+    print("Converted body: %d batches; wheels: %s; %d triangles, %d textures -> %s" %
+          (len(body_meshes),
+           ",".join(str(len(collection)) for collection in merged_wheels) if separate_wheels else "not separated",
+           actual_triangles, len(texture_pixels), output_path))
     print("Model bounds: %.3f x %.3f x %.3f units" %
           (max_x - min_x, max_y - min_y, max_z - min_z))
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -489,6 +586,8 @@ def main():
                         help="Target fraction of source triangles to keep (0.0-1.0)")
     parser.add_argument("--target-triangles", type=int, default=8000,
                         help="Maximum total triangles in the generated model")
+    parser.add_argument("--separate-wheels", action="store_true",
+                        help="Separate four nodes named wheel into independent meshes")
     parser.add_argument("--prefix", default="gta",
                         help="C symbol prefix for this generated model")
     args = parser.parse_args()
@@ -501,7 +600,8 @@ def main():
     if args.target_triangles < 500:
         raise SystemExit("--target-triangles must be at least 500")
     convert(args.input, args.output, args.max_texture,
-            args.triangle_ratio, args.target_triangles, args.prefix)
+            args.triangle_ratio, args.target_triangles, args.prefix,
+            args.separate_wheels)
 
 if __name__ == "__main__":
     main()

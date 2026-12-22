@@ -18,10 +18,10 @@ MODEL_HEADERS = src/generated_trevor.h src/generated_vehicle.h src/generated_wea
 RUNTIME_HEADER = src/runtime_assets.h
 
 src/generated_trevor.h: models/trevor_gta_5.glb tools/convert_glb.py
-	python3 tools/convert_glb.py --input $< --output $@ --prefix trevor --max-texture 128 --triangle-ratio 0.40 --target-triangles 7000
+	python3 tools/convert_glb.py --input $< --output $@ --prefix trevor --max-texture 128 --triangle-ratio 0.40 --target-triangles 5000
 
 src/generated_vehicle.h: models/albany_alpha.glb tools/convert_glb.py
-	python3 tools/convert_glb.py --input $< --output $@ --prefix vehicle --max-texture 128 --triangle-ratio 0.60 --target-triangles 10000
+	python3 tools/convert_glb.py --input $< --output $@ --prefix vehicle --max-texture 128 --triangle-ratio 1.00 --target-triangles 115966 --separate-wheels
 
 
 src/generated_weapon.h: models/ak47.glb tools/convert_glb.py

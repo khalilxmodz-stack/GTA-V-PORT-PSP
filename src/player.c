@@ -139,7 +139,7 @@ static void update_camera(Player *player, GameCamera *camera,
 
     camera->target_pitch = clampf(camera->target_pitch, -0.18f, 0.48f);
     /* Aim tightens the shoulder camera; SELECT + SQUARE remains the manual zoom. */
-    camera->target_distance = player->aiming ? 2.75f :
+    camera->target_distance = player->aiming ? 2.42f :
                               (((buttons & PSP_CTRL_SELECT) &&
                                 (buttons & PSP_CTRL_SQUARE)) ? 3.25f :
                                (player->movement_state == PLAYER_STATE_SPRINT ? 5.05f : 4.65f));
@@ -150,7 +150,7 @@ static void update_camera(Player *player, GameCamera *camera,
     camera->distance = approach(camera->distance, camera->target_distance, 4.0f, dt);
 
     {
-        float target_fov = player->aiming ? 47.0f :
+        float target_fov = player->aiming ? 43.0f :
                            (player->movement_state == PLAYER_STATE_SPRINT ? 64.0f :
                            (player->movement_state == PLAYER_STATE_RUN ? 61.0f : 59.0f));
         camera->fov = approach(camera->fov, target_fov, 3.5f, dt);
@@ -159,7 +159,7 @@ static void update_camera(Player *player, GameCamera *camera,
     sin_yaw = sinf(camera->yaw);
     cos_yaw = cosf(camera->yaw);
     {
-        const float shoulder = player->aiming ? 0.72f : camera->shoulder_offset;
+        const float shoulder = player->aiming ? -0.78f : camera->shoulder_offset;
         desired_x = player->x + sin_yaw * camera->distance +
                     cos_yaw * shoulder;
         desired_y = player->y + camera->height +
