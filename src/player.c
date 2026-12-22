@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <string.h>
+#include "world.h"
 
 #define GTA_PI 3.14159265358979323846f
 #define GTA_TAU (GTA_PI * 2.0f)
@@ -12,10 +13,7 @@
 #define COYOTE_SECONDS 0.10f
 #define LANDING_SECONDS 0.22f
 
-typedef struct {
-    float min_x, min_y, min_z;
-    float max_x, max_y, max_z;
-} CollisionBox;
+typedef WorldBox CollisionBox;
 
 static const CollisionBox boundary_walls[4] = {
     { 42.0f, -1.0f, -42.0f, 43.0f, 5.0f, 42.0f},
@@ -159,6 +157,9 @@ static int capsule_resolve_world(Player *player)
     for (i = 0; i < 4; ++i) {
         collided |= capsule_resolve_box(player, &boundary_walls[i]);
     }
+    for (i = 0; i < WORLD_COLLISION_BOX_COUNT; ++i) {
+        collided |= capsule_resolve_box(player, &world_collision_boxes[i]);
+    }
     return collided;
 }
 
@@ -183,11 +184,87 @@ void camera_init(GameCamera *camera)
     camera->fov = 59.0f;
 }
 
+
+/* Segment against an expanded AABB. Returns the first hit fraction [0,1]. */
+static int camera_ray_box(float ox, float oy, float oz,
+                          float dx, float dy, float dz,
+                          const CollisionBox *box, float *hit_fraction)
+{
+    const float expansion = 0.18f;
+    const float mins[3] = {
+        box->min_x - expansion, box->min_y - expansion, box->min_z - expansion
+    };
+    const float maxs[3] = {
+        box->max_x + expansion, box->max_y + expansion, box->max_z + expansion
+    };
+    const float origins[3] = {ox, oy, oz};
+    const float directions[3] = {dx, dy, dz};
+    float t_min = 0.0f;
+    float t_max = 1.0f;
+    int axis;
+
+    for (axis = 0; axis < 3; ++axis) {
+        if (fabsf(directions[axis]) < 0.00001f) {
+            if (origins[axis] < mins[axis] || origins[axis] > maxs[axis])
+                return 0;
+        } else {
+            const float inverse = 1.0f / directions[axis];
+            float t1 = (mins[axis] - origins[axis]) * inverse;
+            float t2 = (maxs[axis] - origins[axis]) * inverse;
+            if (t1 > t2) {
+                const float swap = t1;
+                t1 = t2;
+                t2 = swap;
+            }
+            if (t1 > t_min) t_min = t1;
+            if (t2 < t_max) t_max = t2;
+            if (t_min > t_max) return 0;
+        }
+    }
+
+    if (t_max < 0.0f || t_min > 1.0f) return 0;
+    *hit_fraction = clampf(t_min, 0.0f, 1.0f);
+    return 1;
+}
+
+static void camera_clip_against_world(const Player *player,
+                                      float target_x, float target_y, float target_z,
+                                      float *camera_x, float *camera_y, float *camera_z)
+{
+    CollisionBox box;
+    float dx = *camera_x - target_x;
+    float dy = *camera_y - target_y;
+    float dz = *camera_z - target_z;
+    float closest = 1.0f;
+    float hit;
+    unsigned int i;
+
+    for (i = 0; i < 4; ++i) {
+        if (camera_ray_box(target_x, target_y, target_z, dx, dy, dz,
+                           &boundary_walls[i], &hit) && hit < closest)
+            closest = hit;
+    }
+    for (i = 0; i < WORLD_COLLISION_BOX_COUNT; ++i) {
+        if (camera_ray_box(target_x, target_y, target_z, dx, dy, dz,
+                           &world_collision_boxes[i], &hit) && hit < closest)
+            closest = hit;
+    }
+
+    if (closest < 1.0f) {
+        /* Keep the camera just in front of the surface to avoid clipping. */
+        closest = fmaxf(0.04f, closest - 0.035f);
+        *camera_x = target_x + dx * closest;
+        *camera_y = target_y + dy * closest;
+        *camera_z = target_z + dz * closest;
+    }
+}
+
 static void update_camera(Player *player, GameCamera *camera,
                           const SceCtrlData *pad, float speed, float dt)
 {
     const unsigned int buttons = pad->Buttons;
     float desired_x, desired_y, desired_z;
+    float target_x, target_y, target_z;
     float sin_yaw, cos_yaw;
 
     if (buttons & PSP_CTRL_LTRIGGER)
@@ -228,6 +305,12 @@ static void update_camera(Player *player, GameCamera *camera,
                 sinf(camera->pitch) * camera->distance;
     desired_z = player->z - cos_yaw * camera->distance +
                 sin_yaw * camera->shoulder_offset;
+
+    target_x = player->x;
+    target_y = player->y + 1.02f;
+    target_z = player->z;
+    camera_clip_against_world(player, target_x, target_y, target_z,
+                              &desired_x, &desired_y, &desired_z);
 
     if (!camera->initialized) {
         camera->position_x = desired_x;
