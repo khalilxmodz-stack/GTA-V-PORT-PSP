@@ -25,7 +25,7 @@ static float last_animation_time = -1.0f;
 typedef struct { float x, y, z; } FloorVertex;
 typedef struct { float nx, ny, nz, x, y, z; } CubeVertex;
 typedef struct { float x, y, z; } ShadowVertex;
-typedef struct __attribute__((aligned(16))) {
+typedef struct {
     unsigned int color;
     short x, y, z;
 } OverlayVertex;
