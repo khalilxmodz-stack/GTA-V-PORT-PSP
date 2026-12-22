@@ -1,6 +1,6 @@
 # GTA V PORT PSP — Driving, Aiming & Combat Prototype
 
-A lightweight PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. The current test scene uses one large flat ground plane, Trevor, one drivable Albany car, three NPC targets, an AK-47, and a supplied skybox.
+A lightweight PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. The current test scene uses a large white ground plane, Trevor, one drivable Albany car, three NPC targets, an AK-47, and a supplied skybox.
 
 ## Gameplay
 
@@ -8,19 +8,22 @@ A lightweight PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer. 
 - Enter or leave the car with **Triangle** when close to it.
 - Drive with the analog stick: up accelerates, down brakes/reverses, left/right steer. **Circle** applies a stronger handbrake.
 - Hold **L** to aim. While aiming, use D-pad left/right to rotate the aim direction and **R** to fire the AK-47 automatically.
-- NPCs have health; repeated hits make them fall and remain on the ground. Three hits are normally enough to defeat one.
+- NPCs have health; repeated hits trigger a smooth 0.62-second fall animation and they remain lying on the ground. Three hits are normally enough to defeat one.
+- A centered **+** crosshair appears while aiming and becomes brighter/larger during each muzzle flash.
 - Footstep and AK-47 MP3 files are converted at build time into short mono PCM samples for the PSP audio output.
 
 ## Controls
 
 | PSP input | On foot | In vehicle |
 |---|---|---|
-| Analog stick | Move | Steer / accelerate / brake |
+| Analog stick | Move | Steer / optional throttle / brake |
 | Circle | Run | Handbrake |
+| R1 (right shoulder) | Fire while aiming | Accelerate |
+| L1 (left shoulder) | Hold to aim | Brake; reverse after stopping |
 | Square | Sprint | — |
 | Cross | Jump | — |
-| L (hold) | Aim | — |
-| R (hold while aiming) | Fire AK-47 | — |
+| L1 (hold) | Aim | Brake / reverse |
+| R1 (hold while aiming) | Fire AK-47 | Accelerate |
 | D-pad left/right while aiming | Turn aim | — |
 | Triangle near car | Enter / exit | Exit |
 | L / R when not aiming | Orbit camera | — |
@@ -34,18 +37,18 @@ The build converts the supplied GLB models into PSP-friendly vertex arrays and R
 
 | Asset | Triangle cap in scene |
 |---|---:|
-| Trevor | 3,000 |
-| Albany car | 2,300 |
-| NPC model × 3 | 2,100 |
+| Trevor | 7,000 |
+| Albany car | 5,000 |
+| NPC model (each) | 3,000 |
+| NPC model × 3 | 9,000 |
 | AK-47 | 600 |
-| **Maximum combined budget** | **8,000** |
 
 A model that contains fewer triangles than its cap is kept at its lower source count; the converter does not add geometry. Texture dimensions are reduced to 64–128 pixels per side. The skybox is reduced to 128×64 RGB565.
 
 ## Implementation notes and limits
 
-- Driving currently uses an arcade-style velocity, acceleration, braking, steering, and follow-camera model on the flat test plane. It is not a full GTA V vehicle simulation and does not yet include wheel suspension or deformable collision.
-- The current GLB assets are static meshes. NPC defeat uses a simple fall pose, not skeletal or Euphoria ragdoll physics.
+- Driving uses an improved arcade-style velocity, acceleration, braking, reverse, lateral grip/slip, speed-sensitive steering, and follow-camera model on the flat test plane. R1 accelerates and L1 brakes, then reverses once stopped. It is not a full GTA V vehicle simulation and does not yet include wheel suspension or deformable collision.
+- The current GLB assets are static meshes. NPC defeat uses an animated whole-body fall/settle rotation, not skeletal or Euphoria ragdoll physics.
 - Aiming and firing use a camera-aligned ray test against the three NPC hit volumes.
 - The project uses the supplied sounds and models; it does not contain Rockstar's proprietary GTA V game code or animation systems.
 

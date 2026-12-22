@@ -71,13 +71,13 @@ static void setup_directional_light(void)
 
 static void draw_flat_ground(const Player *player)
 {
-    const float half_size = 320.0f;
+    const float half_size = 900.0f;
     const float x0 = player->x - half_size;
     const float x1 = player->x + half_size;
     const float z0 = player->z - half_size;
     const float z1 = player->z + half_size;
-    const float y = -0.045f;
-    const unsigned int color = GU_COLOR(0.20f, 0.31f, 0.20f, 1.0f);
+    const float y = -0.065f;
+    const unsigned int color = GU_COLOR(1.0f, 1.0f, 1.0f, 1.0f);
 
     flat_ground_vertices[0] = (FlatVertex){color, x0, y, z0};
     flat_ground_vertices[1] = (FlatVertex){color, x0, y, z1};
@@ -87,13 +87,26 @@ static void draw_flat_ground(const Player *player)
     flat_ground_vertices[5] = (FlatVertex){color, x1, y, z0};
 
     sceKernelDcacheWritebackRange(flat_ground_vertices, sizeof(flat_ground_vertices));
+
+    /* Re-establish every relevant GU state after the skybox before drawing
+       the ground. The plane is white and writes depth so characters render
+       correctly in front of it. */
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_BLEND);
+    sceGuDisable(GU_CULL_FACE);
+    sceGuEnable(GU_DEPTH_TEST);
+    sceGuDepthFunc(GU_GEQUAL);
+    sceGuDepthMask(GU_FALSE);
+    sceGuColor(0xFFFFFFFF);
+    sceGumMatrixMode(GU_MODEL);
+    sceGumPushMatrix();
+    sceGumLoadIdentity();
     sceGumDrawArray(GU_TRIANGLES,
                     GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
                     6, 0, flat_ground_vertices);
+    sceGumPopMatrix();
 }
-
 static void draw_contact_shadow(const Player *player)
 {
     ScePspFVector3 translation = {player->x, 0.0f, player->z};
@@ -367,8 +380,12 @@ static void draw_game_world(const Player *player, const GameState *game)
         float npc_y = 0.0f;
         float npc_pitch = 0.0f;
         if (!npc->alive) {
-            npc_y = 0.035f;
-            npc_pitch = 1.48f;
+            float fall = npc->death_time / 0.62f;
+            if (fall > 1.0f) fall = 1.0f;
+            fall = fall * fall * (3.0f - 2.0f * fall);
+            npc_pitch = 1.50f * fall;
+            npc_y = 0.04f * (1.0f - fall) +
+                    0.035f * sinf(fall * 3.14159265f) * (1.0f - fall);
         }
         draw_static_model(npc_meshes, NPC_MESH_COUNT,
                           npc->x, npc_y, npc->z,
@@ -384,17 +401,36 @@ static void draw_game_world(const Player *player, const GameState *game)
     }
 }
 
-static void draw_aim_overlay(int aiming)
+static void draw_aim_overlay(const GameState *game)
 {
     unsigned int count = 0;
-    if (!aiming) return;
+    const int firing = game->muzzle_flash_time > 0.0f;
+    unsigned int color;
+
+    if (!game->aiming && !firing) return;
+    color = firing ? GU_COLOR(1.0f, 0.84f, 0.20f, 1.0f) :
+                     GU_COLOR(0.94f, 0.98f, 0.94f, 0.90f);
+
     sceGuDisable(GU_DEPTH_TEST);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-    count = add_overlay_rect(count, 232, 135, 13, 2, GU_COLOR(0.92f, 0.96f, 0.90f, 0.95f));
-    count = add_overlay_rect(count, 235, 129, 2, 14, GU_COLOR(0.92f, 0.96f, 0.90f, 0.95f));
-    count = add_overlay_rect(count, 223, 135, 5, 2, GU_COLOR(0.92f, 0.96f, 0.90f, 0.75f));
-    count = add_overlay_rect(count, 249, 135, 5, 2, GU_COLOR(0.92f, 0.96f, 0.90f, 0.75f));
+
+    /* A clean + at the exact screen centre. It brightens and expands during
+       the short muzzle-flash window so every shot has a clear centre marker. */
+    if (firing) {
+        count = add_overlay_rect(count, 229, 134, 22, 4, color);
+        count = add_overlay_rect(count, 238, 125, 4, 22, color);
+    } else {
+        count = add_overlay_rect(count, 232, 135, 16, 2, color);
+        count = add_overlay_rect(count, 239, 128, 2, 16, color);
+        count = add_overlay_rect(count, 225, 135, 5, 2,
+                                 GU_COLOR(0.94f, 0.98f, 0.94f, 0.72f));
+        count = add_overlay_rect(count, 250, 135, 5, 2,
+                                 GU_COLOR(0.94f, 0.98f, 0.94f, 0.72f));
+    }
+
     if (count)
         sceGuDrawArray(GU_SPRITES,
                        GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
@@ -402,7 +438,6 @@ static void draw_aim_overlay(int aiming)
     sceGuDisable(GU_BLEND);
     sceGuEnable(GU_DEPTH_TEST);
 }
-
 
 static void draw_muzzle_flash(const Player *player, const GameState *game)
 {
@@ -580,7 +615,7 @@ void render_frame(const Player *player, const GameCamera *camera, const GameStat
     draw_game_world(player, game);
     if (!game->vehicle.occupied) draw_muzzle_flash(player, game);
     draw_fps_overlay(fps);
-    draw_aim_overlay(game->aiming);
+    draw_aim_overlay(game);
 
     sceGuFinish();
     sceGuSync(GU_SYNC_FINISH,GU_SYNC_WHAT_DONE);

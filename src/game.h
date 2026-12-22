@@ -8,6 +8,9 @@
 typedef struct {
     float x, z, yaw;
     float speed;
+    float yaw_rate;
+    float lateral_speed;
+    float steering;
     int occupied;
 } GameVehicle;
 
