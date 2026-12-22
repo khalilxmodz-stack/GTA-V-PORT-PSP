@@ -189,7 +189,7 @@ void animation_deform_vertices(const GtaVertex *source,
             if (hand_weight > 0.001f) {
                 const float inward = src->x < 0.0f ? 1.0f : -1.0f;
                 dst->x += inward * lateral * hand_curl * 0.025f * hand_weight;
-                dst->y += sinf(player->animation_time * 2.1f + side_phase) *
+                dst->y += sinf(player->animation_time * 2.1f + phase + (side == 0U ? 0.0f : ANIM_PI)) *
                           0.006f * hand_weight;
             }
         }

@@ -72,10 +72,8 @@ static void apply_ground_friction(Player *player, float friction, float dt)
 }
 
 /*
- * A vertical capsule is a line segment between its two spherical caps.
- * Resolve it against an axis-aligned box. The first prototype currently
- * uses four invisible boundary boxes; the same resolver can be reused by
- * streamed map collision boxes later.
+ * Character support is now intentionally limited to the large, flat
+ * ground plane. There are no streamed environment or building colliders.
  */
 static int capsule_resolve_world(Player *player)
 {
