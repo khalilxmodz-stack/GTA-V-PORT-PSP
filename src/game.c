@@ -241,10 +241,12 @@ static void update_vehicle(GameState *game, Player *player,
     /* Four-wheel height sampling produces body pitch and roll on every ramp. */
     sample_vehicle_ground(game, car, &ground_h, &front_h, &rear_h, &left_h, &right_h);
     if (car->grounded && ground_h < car->y - 0.12f) {
-        const float ramp_grade = fmaxf((front_h - rear_h) / GAME_WHEELBASE, 0.12f);
+        /* Preserve the positive approach slope at the ramp lip. Front wheels
+           may already be beyond the edge in the new four-wheel sample. */
+        const float ramp_grade = fmaxf(grade, 0.12f);
         car->grounded = 0;
         car->vertical_speed = fmaxf(car->vertical_speed,
-                                   fmaxf(speed_before, 0.0f) * ramp_grade * 0.42f);
+                                   fmaxf(speed_before, 0.0f) * ramp_grade * 0.80f);
     }
 
     if (car->grounded) {
@@ -305,6 +307,8 @@ static void begin_enter_vehicle(GameState *game, Player *player)
     game->transition_target_x = car->x + right_x * 0.70f;
     game->transition_target_z = car->z + right_z * 0.70f;
     game->transition_from_yaw = player->yaw;
+    game->aiming = 0;
+    game->muzzle_flash_time = 0.0f;
     player->aiming = 0;
     player->vehicle_enter_blend = 0.0f;
     player->vx = player->vy = player->vz = 0.0f;
@@ -316,6 +320,7 @@ static void begin_exit_vehicle(GameState *game, Player *player)
     const float right_x = cosf(car->yaw);
     const float right_z = -sinf(car->yaw);
 
+    game->aiming = 0;
     game->vehicle.occupied = 0;
     game->transition_state = 2;
     game->transition_timer = 0.0f;
