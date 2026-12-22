@@ -129,6 +129,13 @@ void animation_deform_vertices(const GtaVertex *source,
                 out_z += (jump_z - z) * air;
             }
 
+            /* Lift the swinging foot instead of sliding both shoes on the floor. */
+            if (original_y < 0.16f) {
+                const float foot_lift = fmaxf(0.0f, cycle) *
+                                        (0.055f + 0.045f * sprint) * gait;
+                y += foot_lift;
+            }
+
             /* Land with bent knees and a small body compression. */
             y -= landing_crouch * smoothstep(0.08f, 0.82f, original_y) *
                  (1.0f - smoothstep(0.82f, 0.98f, original_y));
@@ -171,5 +178,35 @@ void animation_deform_vertices(const GtaVertex *source,
             dst->y = head_y;
             dst->z = head_z;
         }
+    }
+
+    /* Rebuild flat triangle normals after vertex deformation so directional
+       lighting follows the animated arms and legs instead of showing stale facets. */
+    for (i = 0; i + 2 < vertex_count; i += 3) {
+        GtaVertex *a = &destination[i];
+        GtaVertex *b = &destination[i + 1];
+        GtaVertex *c = &destination[i + 2];
+        const float e1x = b->x - a->x;
+        const float e1y = b->y - a->y;
+        const float e1z = b->z - a->z;
+        const float e2x = c->x - a->x;
+        const float e2y = c->y - a->y;
+        const float e2z = c->z - a->z;
+        float nx = e1y * e2z - e1z * e2y;
+        float ny = e1z * e2x - e1x * e2z;
+        float nz = e1x * e2y - e1y * e2x;
+        const float length = sqrtf(nx * nx + ny * ny + nz * nz);
+        if (length > 0.000001f) {
+            nx /= length;
+            ny /= length;
+            nz /= length;
+        } else {
+            nx = a->nx;
+            ny = a->ny;
+            nz = a->nz;
+        }
+        a->nx = b->nx = c->nx = nx;
+        a->ny = b->ny = c->ny = ny;
+        a->nz = b->nz = c->nz = nz;
     }
 }
