@@ -1,19 +1,27 @@
-# GTA V PORT PSP — Lighting, Collisions and FPS Prototype
+# GTA V PORT PSP — Low-Poly Trevor Performance Build
 
 PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer.
 
-## Current features
+## Trevor asset optimization
 
-- Trevor GLB model rendered with generated flat triangle normals and RGB565 textures.
-- Directional sunlight with ambient fill and dynamic animated mesh normals.
-- Lightweight translucent contact shadow under Trevor (no shadow-map pass).
-- Third-person follow camera with spring smoothing, orbit, pitch, sprint FOV and zoom.
-- Camera boom collision against the visible test props and the prototype boundary walls.
-- Capsule player collision against the flat floor, invisible perimeter walls and three visible low-poly test props.
-- Separate walk, run, sprint, jump-rise, jump-fall and landing states with procedural limb movement.
-- Adaptive animation mesh update rate: 30 Hz when performance is high, 20 Hz in normal conditions, 15 Hz when FPS is low.
-- On-screen FPS counter with green/yellow/red performance colors.
-- Fixed 60 Hz physics update, bounded frame-time and cache-aware model buffers.
+- Convert the static GLB model into PSP-friendly triangle arrays.
+- Reduce polygon count using spatial vertex clustering. The converter targets 55% of source triangles while preserving UV coordinates and triangle winding.
+- Small primitives below 500 triangles are left unchanged to avoid destroying small details.
+- Downscale embedded textures to a maximum dimension of 128 pixels and pack as RGB565.
+- Generate per-triangle normals after simplification for directional lighting.
+- Report original and retained triangle counts for each mesh primitive in the GitHub Actions log.
+
+## Runtime
+
+- Texture filtering uses nearest-neighbour sampling to reduce filtering cost on PSP-class hardware.
+- Adaptive procedural animation update rate remains independent from the fixed 60 Hz physics loop.
+- Directional light and ambient fill.
+- Lightweight contact shadow under Trevor.
+- Three low-poly props share render bounds with capsule and camera colliders.
+- On-screen FPS counter.
+- Third-person camera with spring smoothing, orbit, pitch, sprint FOV and obstruction tests.
+- Capsule player collision with floor, perimeter walls and test props.
+- Walk, run, sprint, jump-rise, jump-fall and landing states.
 
 ## Controls
 
@@ -29,21 +37,17 @@ PSP Homebrew prototype built with PSPSDK and the GU/GUM renderer.
 | Triangle | Reset player |
 | Start | Exit |
 
-## Collision and animation limits
+## Current limitations
 
-The three low-poly props are test geometry with matching AABB colliders. The capsule and camera now collide with these objects, but the full GTA V map is not integrated yet. Trevor's supplied GLB does not include a skeleton or animation clips, so arm/leg motion remains procedural. Generated triangle normals are refreshed after deformation to keep lighting coherent.
-
-## Performance
-
-FPS is measured from elapsed wall-clock frame time. The animation mesh update rate is reduced automatically when FPS drops; the 60 Hz fixed-step physics loop remains separate. The contact shadow is a small alpha-blended ellipse rather than an expensive shadow map.
+Trevor's source GLB has no skeleton or animation clips, so arm/leg motion remains procedural. Polygon reduction is a conservative spatial-clustering approximation rather than a full artist-authored retopology. Texture detail is reduced to 128 px. The real GTA V map and its collision are not integrated yet.
 
 ## Run on PPSSPP
 
-Use EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP. This PSP Homebrew executable is not a disc ISO; renaming it to .iso will not make a valid UMD image.
+Use EBOOT.PBP at PSP/GAME/GTAVPORT/EBOOT.PBP. This is a PSP Homebrew executable, not a disc ISO.
 
 ## Build
 
-Use the pspdev/pspdev container with PSPSDK. Run make clean then make. GitHub Actions publishes EBOOT.PBP and GTA5PORT.elf.
+Use the pspdev/pspdev container with PSPSDK. Run make clean then make. The generated model is rebuilt from models/trevor_gta_5.glb with 128 px textures and a 0.55 triangle retention target. GitHub Actions publishes EBOOT.PBP and GTA5PORT.elf.
 
 ## Model attribution
 

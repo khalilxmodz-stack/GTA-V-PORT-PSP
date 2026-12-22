@@ -203,7 +203,77 @@ def emit_array(lines, c_type, name, values, per_line=12):
         lines.append("    " + ", ".join(str(value) for value in values[start:start + per_line]) + ",")
     lines.extend(["};", ""])
 
-def convert(input_path, output_path, maximum_texture):
+def simplify_primitive_positions(positions, indices, target_ratio):
+    """Conservatively cluster nearby vertices and discard collapsed triangles."""
+    triangles = [indices[i:i + 3] for i in range(0, len(indices) - 2, 3)]
+    if target_ratio >= 0.999 or len(triangles) < 500:
+        return positions, triangles, 1.0
+
+    minimum = [min(point[axis] for point in positions) for axis in range(3)]
+    maximum = [max(point[axis] for point in positions) for axis in range(3)]
+    extent = max(maximum[axis] - minimum[axis] for axis in range(3))
+    if extent <= 1.0e-8:
+        return positions, triangles, 1.0
+
+    # Try progressively coarser spatial grids and choose the least destructive
+    # result that reaches the requested triangle budget.
+    candidates = (256, 224, 192, 160, 144, 128, 112, 96, 80, 64, 56, 48)
+    best = None
+    best_ratio = 1.0
+
+    for divisions in candidates:
+        sums, counts, keys = {}, {}, []
+        for point in positions:
+            key = tuple(
+                max(0, min(divisions - 1,
+                           int((point[axis] - minimum[axis]) / extent * divisions)))
+                for axis in range(3)
+            )
+            keys.append(key)
+            if key not in sums:
+                sums[key] = [0.0, 0.0, 0.0]
+                counts[key] = 0
+            for axis in range(3):
+                sums[key][axis] += point[axis]
+            counts[key] += 1
+
+        centers = {
+            key: tuple(sums[key][axis] / counts[key] for axis in range(3))
+            for key in sums
+        }
+        reduced = []
+        for triangle in triangles:
+            k0, k1, k2 = keys[triangle[0]], keys[triangle[1]], keys[triangle[2]]
+            if k0 == k1 or k1 == k2 or k2 == k0:
+                continue
+            p0, p1, p2 = centers[k0], centers[k1], centers[k2]
+            e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
+            e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
+            nx = e1[1] * e2[2] - e1[2] * e2[1]
+            ny = e1[2] * e2[0] - e1[0] * e2[2]
+            nz = e1[0] * e2[1] - e1[1] * e2[0]
+            if nx * nx + ny * ny + nz * nz < extent ** 4 * 1.0e-12:
+                continue
+            reduced.append(triangle)
+
+        ratio = len(reduced) / float(len(triangles))
+        if ratio < best_ratio:
+            best = (centers, keys, reduced)
+            best_ratio = ratio
+        if ratio <= target_ratio:
+            best = (centers, keys, reduced)
+            best_ratio = ratio
+            break
+
+    if best is None or best_ratio > 0.97:
+        return positions, triangles, 1.0
+
+    centers, keys, reduced = best
+    clustered_positions = [centers[key] for key in keys]
+    return clustered_positions, reduced, best_ratio
+
+
+def convert(input_path, output_path, maximum_texture, target_triangle_ratio):
     document, binary = read_glb(input_path)
     world_matrices = build_world_matrices(document)
     texture_pixels, texture_sizes = [], []
@@ -241,10 +311,15 @@ def convert(input_path, output_path, maximum_texture):
                     "baseColorTexture", {}).get("index", -1)
                 if 0 <= texture_ref < len(texture_lookup):
                     image_index = texture_lookup[texture_ref]
+
+            simplified_positions, triangles, kept_ratio = simplify_primitive_positions(
+                transformed, indices, target_triangle_ratio)
             vertices = []
-            for triangle in range(0, len(indices) - 2, 3):
-                i0, i1, i2 = indices[triangle:triangle + 3]
-                p0, p1, p2 = transformed[i0], transformed[i1], transformed[i2]
+            for triangle in triangles:
+                i0, i1, i2 = triangle
+                p0 = simplified_positions[i0]
+                p1 = simplified_positions[i1]
+                p2 = simplified_positions[i2]
                 e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
                 e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
                 nx = e1[1] * e2[2] - e1[2] * e2[1]
@@ -255,12 +330,15 @@ def convert(input_path, output_path, maximum_texture):
                     nx, ny, nz = nx / normal_length, ny / normal_length, nz / normal_length
                 else:
                     nx, ny, nz = 0.0, 1.0, 0.0
-                for index in (i0, i1, i2):
-                    x, y, z = transformed[index]
+                for index in triangle:
+                    x, y, z = simplified_positions[index]
                     u, v = texcoords[index]
                     vertices.append((float(u), float(v), nx, ny, nz, x, y, z))
             if vertices:
+                original_triangles = max(1, len(indices) // 3)
                 meshes.append((vertices, image_index))
+                print("  primitive: %d -> %d triangles (%.1f%% kept)" %
+                      (original_triangles, len(vertices) // 3, kept_ratio * 100.0))
 
     if not meshes or not all_positions:
         raise ValueError("No triangle meshes were found in the GLB")
@@ -317,11 +395,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--max-texture", type=int, default=256)
+    parser.add_argument("--max-texture", type=int, default=128)
+    parser.add_argument("--triangle-ratio", type=float, default=0.55,
+                        help="Target fraction of original triangles to keep (0.0-1.0)")
     args = parser.parse_args()
     if args.max_texture < 16:
         raise SystemExit("--max-texture must be at least 16")
-    convert(args.input, args.output, args.max_texture)
+    if not 0.10 <= args.triangle_ratio <= 1.0:
+        raise SystemExit("--triangle-ratio must be between 0.10 and 1.0")
+    convert(args.input, args.output, args.max_texture, args.triangle_ratio)
 
 if __name__ == "__main__":
     main()

@@ -255,7 +255,7 @@ static void draw_trevor(const Player *player, float fps)
 
     sceGuEnable(GU_TEXTURE_2D);
     sceGuTexMode(GU_PSM_5650, 0, 0, GU_FALSE);
-    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
     sceGuTexWrap(GU_REPEAT, GU_REPEAT);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGB);
     sceGuColor(0xFFFFFFFF);
