@@ -4,11 +4,16 @@ INCDIR = src
 CFLAGS = -O2 -G0 -Wall -Wextra -std=c99 -I$(INCDIR)
 CXXFLAGS = $(CFLAGS)
 ASFLAGS = $(CFLAGS)
+
+PSPDEV ?= /usr/local/pspdev
+PSPSDK ?= $(PSPDEV)/psp/sdk
+
 BUILD_PRX = 1
 PSP_FW_VERSION = 500
 EXTRA_TARGETS = EBOOT.PBP
 PSP_EBOOT_TITLE = GTA V PORT PSP - Trevor Movement Test
 LIBS = -lpspgum -lpspgu -lpspctrl -lpspdisplay -lpspkernel -lm
+
 MODEL_HEADER = src/generated_model.h
 
 $(MODEL_HEADER): models/trevor_gta_5.glb tools/convert_glb.py
