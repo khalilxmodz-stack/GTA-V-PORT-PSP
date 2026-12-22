@@ -3,32 +3,40 @@
 
 #include "player.h"
 
-#define GAME_NPC_COUNT 3
+#define GAME_RAMP_COUNT 3
 
 typedef struct {
     float x, z, yaw;
+    float length, width, height;
+} GameRamp;
+
+typedef struct {
+    float x, y, z;
+    float yaw, pitch, roll;
     float speed;
     float yaw_rate;
     float lateral_speed;
     float steering;
+    float vertical_speed;
+    float suspension_compression;
+    int grounded;
     int occupied;
 } GameVehicle;
 
-typedef struct {
-    float x, z, yaw;
-    float health;
-    float death_time;
-    int alive;
-} GameNpc;
-
 typedef struct GameState {
     GameVehicle vehicle;
-    GameNpc npcs[GAME_NPC_COUNT];
+    GameRamp ramps[GAME_RAMP_COUNT];
     float fire_cooldown;
     float muzzle_flash_time;
     float step_timer;
+    float transition_timer;
+    float transition_from_x;
+    float transition_from_z;
+    float transition_target_x;
+    float transition_target_z;
+    float transition_from_yaw;
+    int transition_state;
     int aiming;
-    int kills;
     unsigned int previous_buttons;
 } GameState;
 

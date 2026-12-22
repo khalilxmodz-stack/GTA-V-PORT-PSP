@@ -29,6 +29,8 @@ typedef struct {
     float sprint_blend;
     float air_blend;
     float landing_blend;
+    float vehicle_enter_blend;
+    float weapon_recoil;
     float jump_buffer_time;
     float coyote_time;
     float landing_timer;

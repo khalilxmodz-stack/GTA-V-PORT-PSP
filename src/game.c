@@ -7,9 +7,10 @@
 
 #define GAME_PI 3.14159265358979323846f
 #define GAME_TAU (GAME_PI * 2.0f)
-#define GAME_SHOT_RANGE 48.0f
-#define GAME_NPC_HIT_RADIUS 0.72f
-#define GAME_BULLET_DAMAGE 34.0f
+#define GAME_GRAVITY 9.81f
+#define GAME_WHEELBASE 2.30f
+#define GAME_TRACK_WIDTH 1.52f
+#define GAME_ENTER_SECONDS 0.88f
 
 static float clampf(float v, float lo, float hi)
 {
@@ -32,9 +33,70 @@ static float angle_delta(float from, float to)
 static float dead_zone(float value)
 {
     float magnitude = fabsf(value);
-    if (magnitude < 0.18f) return 0.0f;
-    magnitude = (magnitude - 0.18f) / 0.82f;
+    if (magnitude < 0.16f) return 0.0f;
+    magnitude = (magnitude - 0.16f) / 0.84f;
     return value < 0.0f ? -magnitude : magnitude;
+}
+
+static float smoothstep(float t)
+{
+    t = clampf(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+static float ramp_height_at(const GameRamp *ramp, float x, float z)
+{
+    const float dx = x - ramp->x;
+    const float dz = z - ramp->z;
+    const float c = cosf(ramp->yaw);
+    const float s = sinf(ramp->yaw);
+    const float local_x = c * dx - s * dz;
+    const float local_z = s * dx + c * dz;
+
+    if (fabsf(local_x) > ramp->width * 0.5f ||
+        local_z < 0.0f || local_z > ramp->length)
+        return 0.0f;
+    return ramp->height * (local_z / ramp->length);
+}
+
+static float terrain_height_at(const GameState *game, float x, float z)
+{
+    float height = 0.0f;
+    int i;
+    for (i = 0; i < GAME_RAMP_COUNT; ++i) {
+        const float ramp_height = ramp_height_at(&game->ramps[i], x, z);
+        if (ramp_height > height) height = ramp_height;
+    }
+    return height;
+}
+
+static void sample_vehicle_ground(const GameState *game, const GameVehicle *car,
+                                  float *average, float *front, float *rear,
+                                  float *left, float *right)
+{
+    const float fx = sinf(car->yaw);
+    const float fz = cosf(car->yaw);
+    const float rx = cosf(car->yaw);
+    const float rz = -sinf(car->yaw);
+    const float front_x = car->x + fx * (GAME_WHEELBASE * 0.5f);
+    const float front_z = car->z + fz * (GAME_WHEELBASE * 0.5f);
+    const float rear_x = car->x - fx * (GAME_WHEELBASE * 0.5f);
+    const float rear_z = car->z - fz * (GAME_WHEELBASE * 0.5f);
+    const float half_track = GAME_TRACK_WIDTH * 0.5f;
+    const float fl = terrain_height_at(game, front_x + rx * half_track,
+                                      front_z + rz * half_track);
+    const float fr = terrain_height_at(game, front_x - rx * half_track,
+                                      front_z - rz * half_track);
+    const float rl = terrain_height_at(game, rear_x + rx * half_track,
+                                      rear_z + rz * half_track);
+    const float rr = terrain_height_at(game, rear_x - rx * half_track,
+                                      rear_z - rz * half_track);
+
+    *front = (fl + fr) * 0.5f;
+    *rear = (rl + rr) * 0.5f;
+    *left = (fl + rl) * 0.5f;
+    *right = (fr + rr) * 0.5f;
+    *average = (fl + fr + rl + rr) * 0.25f;
 }
 
 void gameplay_init(GameState *game)
@@ -42,49 +104,47 @@ void gameplay_init(GameState *game)
     memset(game, 0, sizeof(*game));
     game->vehicle.x = 4.6f;
     game->vehicle.z = 3.2f;
+    game->vehicle.y = 0.0f;
     game->vehicle.yaw = 0.0f;
+    game->vehicle.grounded = 1;
 
-    game->npcs[0] = (GameNpc){0.0f, 15.5f, 0.0f, 100.0f, 0.0f, 1};
-    game->npcs[1] = (GameNpc){-4.3f, 18.0f, 0.10f, 100.0f, 0.0f, 1};
-    game->npcs[2] = (GameNpc){4.2f, 19.0f, -0.10f, 100.0f, 0.0f, 1};
+    /* One large launch ramp, one compact ramp and one medium ramp. */
+    game->ramps[0] = (GameRamp){4.6f, 17.0f, 0.0f, 17.0f, 6.4f, 3.6f};
+    game->ramps[1] = (GameRamp){-6.5f, 13.5f, 0.0f, 8.0f, 3.6f, 1.35f};
+    game->ramps[2] = (GameRamp){15.0f, 24.0f, 0.0f, 12.0f, 4.6f, 2.4f};
+
     game->fire_cooldown = 0.0f;
     game->step_timer = 0.15f;
+    game->transition_timer = 0.0f;
+    game->transition_state = 0;
     game->aiming = 0;
-    game->kills = 0;
     game->previous_buttons = 0;
     game_audio_init();
 }
 
-static void enter_vehicle(GameState *game, Player *player, GameCamera *camera)
+static void update_vehicle_camera(const GameVehicle *car, GameCamera *camera,
+                                  float dt)
 {
-    game->vehicle.occupied = 1;
-    game->vehicle.speed = 0.0f;
-    player->x = game->vehicle.x;
-    player->z = game->vehicle.z;
-    player->y = 0.0f;
-    player->vx = player->vy = player->vz = 0.0f;
-    player->aiming = 0;
-    camera->target_yaw = game->vehicle.yaw;
-    camera->target_distance = 8.0f;
-    camera->height = 2.5f;
-    camera->shoulder_offset = 0.0f;
-}
+    const float speed = fabsf(car->speed);
+    const float distance = 8.2f + clampf(speed * 0.16f, 0.0f, 4.4f);
+    const float desired_height = car->y + 2.75f + clampf(speed * 0.035f, 0.0f, 0.9f);
+    const float sy = sinf(camera->yaw);
+    const float cy = cosf(camera->yaw);
+    const float ex = car->x + sy * distance;
+    const float ey = desired_height + sinf(camera->pitch) * distance;
+    const float ez = car->z - cy * distance;
 
-static void exit_vehicle(GameState *game, Player *player, GameCamera *camera)
-{
-    const float side = 1.55f;
-    game->vehicle.occupied = 0;
-    player->x = game->vehicle.x + cosf(game->vehicle.yaw) * side;
-    player->z = game->vehicle.z - sinf(game->vehicle.yaw) * side;
-    player->y = 0.0f;
-    player->vx = player->vy = player->vz = 0.0f;
-    player->yaw = game->vehicle.yaw;
-    player->grounded = 1;
-    player->previous_buttons = 0;
-    camera->target_yaw = player->yaw;
-    camera->height = 1.78f;
-    camera->shoulder_offset = 0.34f;
-    camera->target_distance = 4.65f;
+    camera->target_yaw = car->yaw;
+    camera->target_pitch = 0.15f;
+    camera->target_distance = distance;
+    camera->yaw += angle_delta(camera->yaw, camera->target_yaw) *
+                   (1.0f - expf(-5.2f * dt));
+    camera->pitch = approach(camera->pitch, camera->target_pitch, 3.8f, dt);
+    camera->distance = approach(camera->distance, distance, 3.0f, dt);
+    camera->position_x = approach(camera->position_x, ex, 6.8f, dt);
+    camera->position_y = approach(camera->position_y, ey, 6.2f, dt);
+    camera->position_z = approach(camera->position_z, ez, 6.8f, dt);
+    camera->initialized = 1;
 }
 
 static void update_vehicle(GameState *game, Player *player,
@@ -93,12 +153,11 @@ static void update_vehicle(GameState *game, Player *player,
     GameVehicle *car = &game->vehicle;
     float throttle = dead_zone((128.0f - (float)pad->Ly) / 127.0f);
     float steer = dead_zone((128.0f - (float)pad->Lx) / 127.0f);
-    float target_speed = 0.0f;
-    float acceleration = 2.6f;
-    float speed_delta;
-    float target_yaw_rate;
-    float reverse_sign;
-    int brake = 0;
+    float front_h, rear_h, left_h, right_h, ground_h;
+    float grade, engine_acceleration, drag, steering_angle;
+    float target_yaw_rate, target_lateral_speed;
+    float speed_ratio, speed_before;
+    int braking = 0;
     int handbrake = 0;
 
     if (pad->Buttons & PSP_CTRL_UP) throttle = 1.0f;
@@ -106,78 +165,69 @@ static void update_vehicle(GameState *game, Player *player,
     if (pad->Buttons & PSP_CTRL_LEFT) steer = 1.0f;
     if (pad->Buttons & PSP_CTRL_RIGHT) steer = -1.0f;
 
-    /* R1 is accelerator. L1 is brake first, then reverse when stopped. */
-    if ((pad->Buttons & PSP_CTRL_RTRIGGER) &&
-        (pad->Buttons & PSP_CTRL_LTRIGGER)) {
-        brake = 1;
-        target_speed = 0.0f;
-        acceleration = 30.0f;
-    } else if (pad->Buttons & PSP_CTRL_RTRIGGER) {
-        target_speed = 18.0f;
-        if (car->speed < -0.35f) {
-            target_speed = 0.0f;
-            brake = 1;
+    /* Shoulder controls: R1 throttle, L1 brake and then reverse. */
+    if (pad->Buttons & PSP_CTRL_RTRIGGER) {
+        if (pad->Buttons & PSP_CTRL_LTRIGGER) {
+            throttle = 0.0f;
+            braking = 1;
+        } else {
+            throttle = 1.0f;
         }
-        acceleration = 8.8f;
     } else if (pad->Buttons & PSP_CTRL_LTRIGGER) {
-        if (fabsf(car->speed) > 0.45f) {
-            target_speed = 0.0f;
-            brake = 1;
-            acceleration = 22.0f;
-        } else {
-            target_speed = -6.0f;
-            acceleration = 6.2f;
-        }
-    } else if (throttle > 0.035f) {
-        target_speed = throttle * 18.0f;
-        if (car->speed < -0.35f) {
-            target_speed = 0.0f;
-            brake = 1;
-        }
-        acceleration = 8.2f;
-    } else if (throttle < -0.035f) {
         if (car->speed > 0.45f) {
-            target_speed = 0.0f;
-            brake = 1;
-            acceleration = 19.0f;
+            throttle = 0.0f;
+            braking = 1;
         } else {
-            target_speed = throttle * 6.0f;
-            acceleration = 5.8f;
+            throttle = -0.68f;
         }
+    } else if (throttle < -0.04f && car->speed > 0.5f) {
+        throttle = 0.0f;
+        braking = 1;
     }
 
     if (pad->Buttons & PSP_CTRL_CIRCLE) {
         handbrake = 1;
-        brake = 1;
-        target_speed = 0.0f;
-        acceleration = 28.0f;
+        braking = 1;
+        throttle = 0.0f;
     }
 
-    speed_delta = target_speed - car->speed;
-    {
-        const float max_delta = acceleration * dt;
-        if (speed_delta > max_delta) speed_delta = max_delta;
-        if (speed_delta < -max_delta) speed_delta = -max_delta;
-        car->speed += speed_delta;
-    }
-    if (fabsf(car->speed) < 0.025f && fabsf(target_speed) < 0.025f)
-        car->speed = 0.0f;
+    speed_before = car->speed;
+    engine_acceleration = throttle >= 0.0f ? 12.4f : 7.4f;
+    engine_acceleration *= 1.0f - 0.38f * clampf(fabsf(car->speed) / 30.0f, 0.0f, 1.0f);
 
-    car->steering = approach(car->steering, steer, 9.0f, dt);
-    reverse_sign = car->speed >= 0.0f ? 1.0f : -1.0f;
-    target_yaw_rate = car->steering *
-                      (0.20f + 0.82f * clampf(fabsf(car->speed) / 18.0f, 0.0f, 1.0f)) *
-                      reverse_sign;
-    if (handbrake) target_yaw_rate *= 1.28f;
+    /* Grade force is sampled from the surface under the front and rear wheels. */
+    sample_vehicle_ground(game, car, &ground_h, &front_h, &rear_h, &left_h, &right_h);
+    grade = clampf((front_h - rear_h) / GAME_WHEELBASE, -0.75f, 0.75f);
+
+    car->speed += (throttle * engine_acceleration - GAME_GRAVITY * grade) * dt;
+    drag = 0.16f * car->speed + 0.0065f * car->speed * fabsf(car->speed);
+    car->speed -= drag * dt;
+
+    if (braking) {
+        const float brake_rate = handbrake ? 25.0f : 21.5f;
+        car->speed = approach(car->speed, 0.0f, brake_rate, dt);
+    }
+    car->speed = clampf(car->speed, -9.0f, 30.0f);
+    if (fabsf(car->speed) < 0.025f) car->speed = 0.0f;
+
+    /* Speed-sensitive steering with a softened steering rack at high speed. */
+    car->steering = approach(car->steering, steer, 7.8f, dt);
+    speed_ratio = clampf(fabsf(car->speed) / 30.0f, 0.0f, 1.0f);
+    steering_angle = 0.57f * (1.0f - 0.56f * speed_ratio);
+    target_yaw_rate = (car->speed / 2.72f) *
+                      tanf(car->steering * steering_angle);
+    target_yaw_rate = clampf(target_yaw_rate, -1.18f, 1.18f);
+    if (handbrake) target_yaw_rate *= 1.18f;
     car->yaw_rate = approach(car->yaw_rate, target_yaw_rate,
-                             handbrake ? 4.5f : 8.5f, dt);
+                             handbrake ? 4.0f : 7.0f, dt);
     car->yaw += car->yaw_rate * dt;
 
-    /* Small lateral slip makes fast turns feel less like a pivoting box. */
-    car->lateral_speed += car->steering * fabsf(car->speed) *
-                          (handbrake ? 0.48f : 0.15f) * dt;
-    car->lateral_speed = clampf(car->lateral_speed, -3.0f, 3.0f);
-    car->lateral_speed *= expf(-(handbrake ? 1.9f : (brake ? 4.5f : 6.8f)) * dt);
+    /* Tire grip resists lateral slip; handbrake deliberately releases the rear. */
+    target_lateral_speed = -car->steering * fabsf(car->speed) *
+                           (handbrake ? 0.34f : 0.065f);
+    car->lateral_speed = approach(car->lateral_speed, target_lateral_speed,
+                                  handbrake ? 2.8f : 8.8f, dt);
+    car->lateral_speed *= expf(-(braking && !handbrake ? 3.8f : 0.55f) * dt);
 
     {
         const float forward_x = sinf(car->yaw);
@@ -188,105 +238,173 @@ static void update_vehicle(GameState *game, Player *player,
         car->z += (forward_z * car->speed + right_z * car->lateral_speed) * dt;
     }
 
+    /* Four-wheel height sampling produces body pitch and roll on every ramp. */
+    sample_vehicle_ground(game, car, &ground_h, &front_h, &rear_h, &left_h, &right_h);
+    if (car->grounded && ground_h < car->y - 0.12f) {
+        const float ramp_grade = fmaxf((front_h - rear_h) / GAME_WHEELBASE, 0.12f);
+        car->grounded = 0;
+        car->vertical_speed = fmaxf(car->vertical_speed,
+                                   fmaxf(speed_before, 0.0f) * ramp_grade * 0.42f);
+    }
+
+    if (car->grounded) {
+        car->y = approach(car->y, ground_h, 23.0f, dt);
+        car->vertical_speed = 0.0f;
+        car->pitch = approach(car->pitch,
+                              atan2f(front_h - rear_h, GAME_WHEELBASE),
+                              10.0f, dt);
+        car->roll = approach(car->roll,
+                             atan2f(left_h - right_h, GAME_TRACK_WIDTH),
+                             9.0f, dt);
+    } else {
+        const float previous_vertical_speed = car->vertical_speed;
+        car->vertical_speed -= GAME_GRAVITY * dt;
+        car->y += car->vertical_speed * dt;
+        car->pitch = approach(car->pitch,
+                              clampf(car->vertical_speed * 0.035f, -0.28f, 0.30f),
+                              2.8f, dt);
+        car->roll = approach(car->roll, car->steering * 0.055f, 2.5f, dt);
+        if (car->y <= ground_h && car->vertical_speed <= 0.0f) {
+            const float impact_speed = fabsf(previous_vertical_speed);
+            car->y = ground_h;
+            car->vertical_speed = 0.0f;
+            car->grounded = 1;
+            car->suspension_compression = clampf(impact_speed * 0.035f, 0.0f, 0.28f);
+            car->pitch *= 0.55f;
+            car->roll *= 0.55f;
+        }
+    }
+
+    car->suspension_compression = approach(car->suspension_compression,
+                                           0.0f, 8.0f, dt);
+
     player->x = car->x;
+    player->y = car->y;
     player->z = car->z;
-    player->y = 0.0f;
     player->yaw = car->yaw;
     player->vx = sinf(car->yaw) * car->speed;
     player->vz = cosf(car->yaw) * car->speed;
-    player->grounded = 1;
+    player->vy = car->vertical_speed;
+    player->grounded = car->grounded;
     player->gait_phase += fabsf(car->speed) * dt;
     player->animation_time += dt;
 
-    camera->target_yaw = car->yaw;
-    camera->target_distance = 8.4f + clampf(fabsf(car->speed) * 0.10f, 0.0f, 2.0f);
-    camera->target_pitch = 0.11f;
+    update_vehicle_camera(car, camera, dt);
+}
+
+static void begin_enter_vehicle(GameState *game, Player *player)
+{
+    const GameVehicle *car = &game->vehicle;
+    const float right_x = cosf(car->yaw);
+    const float right_z = -sinf(car->yaw);
+
+    game->transition_state = 1;
+    game->transition_timer = 0.0f;
+    game->transition_from_x = player->x;
+    game->transition_from_z = player->z;
+    game->transition_target_x = car->x + right_x * 0.70f;
+    game->transition_target_z = car->z + right_z * 0.70f;
+    game->transition_from_yaw = player->yaw;
+    player->aiming = 0;
+    player->vehicle_enter_blend = 0.0f;
+    player->vx = player->vy = player->vz = 0.0f;
+}
+
+static void begin_exit_vehicle(GameState *game, Player *player)
+{
+    const GameVehicle *car = &game->vehicle;
+    const float right_x = cosf(car->yaw);
+    const float right_z = -sinf(car->yaw);
+
+    game->vehicle.occupied = 0;
+    game->transition_state = 2;
+    game->transition_timer = 0.0f;
+    game->transition_from_x = car->x + right_x * 0.70f;
+    game->transition_from_z = car->z + right_z * 0.70f;
+    game->transition_target_x = car->x + right_x * 1.85f;
+    game->transition_target_z = car->z + right_z * 1.85f;
+    game->transition_from_yaw = car->yaw;
+    player->x = game->transition_from_x;
+    player->y = car->y;
+    player->z = game->transition_from_z;
+    player->yaw = car->yaw;
+    player->vehicle_enter_blend = 1.0f;
+    player->vx = player->vy = player->vz = 0.0f;
+    player->grounded = 1;
+}
+
+static void update_vehicle_transition(GameState *game, Player *player,
+                                      GameCamera *camera, float dt)
+{
+    float t, blend;
+    game->transition_timer += dt;
+    t = clampf(game->transition_timer / GAME_ENTER_SECONDS, 0.0f, 1.0f);
+    blend = smoothstep(t);
+
+    player->x = game->transition_from_x +
+                (game->transition_target_x - game->transition_from_x) * blend;
+    player->z = game->transition_from_z +
+                (game->transition_target_z - game->transition_from_z) * blend;
+    player->yaw = game->transition_from_yaw;
+    player->y = game->vehicle.y + sinf(t * GAME_PI) * 0.055f;
+    player->animation_time += dt;
+    player->gait_blend = approach(player->gait_blend, 0.0f, 10.0f, dt);
+    player->vehicle_enter_blend = game->transition_state == 1 ? blend : 1.0f - blend;
+    player->aiming = 0;
+    player->grounded = 1;
+
+    if (game->transition_state == 1) {
+        camera->target_yaw = game->vehicle.yaw;
+        camera->target_distance = 6.2f;
+    } else {
+        camera->target_yaw = player->yaw;
+        camera->target_distance = 4.65f;
+    }
     camera->yaw += angle_delta(camera->yaw, camera->target_yaw) *
                    (1.0f - expf(-5.5f * dt));
-    camera->pitch = approach(camera->pitch, camera->target_pitch, 4.5f, dt);
-    camera->distance = approach(camera->distance, camera->target_distance, 3.8f, dt);
-    {
-        const float sy = sinf(camera->yaw);
-        const float cy = cosf(camera->yaw);
-        const float ex = car->x + sy * camera->distance;
-        const float ey = 2.45f + sinf(camera->pitch) * camera->distance;
-        const float ez = car->z - cy * camera->distance;
-        camera->position_x = approach(camera->position_x, ex, 7.5f, dt);
-        camera->position_y = approach(camera->position_y, ey, 7.0f, dt);
-        camera->position_z = approach(camera->position_z, ez, 7.5f, dt);
-        camera->initialized = 1;
+    camera->distance = approach(camera->distance, camera->target_distance, 4.0f, dt);
+    camera->position_x = approach(camera->position_x,
+                                  player->x + sinf(camera->yaw) * camera->distance,
+                                  6.0f, dt);
+    camera->position_y = approach(camera->position_y,
+                                  player->y + 2.5f, 6.0f, dt);
+    camera->position_z = approach(camera->position_z,
+                                  player->z - cosf(camera->yaw) * camera->distance,
+                                  6.0f, dt);
+    camera->initialized = 1;
+
+    if (t >= 1.0f) {
+        if (game->transition_state == 1) {
+            game->vehicle.occupied = 1;
+            player->x = game->vehicle.x;
+            player->y = game->vehicle.y;
+            player->z = game->vehicle.z;
+            player->grounded = game->vehicle.grounded;
+        } else {
+            player->grounded = 1;
+            player->y = terrain_height_at(game, player->x, player->z);
+        }
+        player->vehicle_enter_blend = 0.0f;
+        game->transition_state = 0;
+        game->transition_timer = 0.0f;
     }
 }
-static void update_shooting(GameState *game, const Player *player,
-                            const GameCamera *camera, const SceCtrlData *pad,
-                            float dt)
-{
-    float dir_x, dir_y, dir_z;
-    float origin_x, origin_y, origin_z;
-    float best_t = GAME_SHOT_RANGE + 1.0f;
-    int hit = -1;
-    int i;
 
+static void update_shooting(GameState *game, Player *player,
+                            const SceCtrlData *pad, float dt)
+{
     game->fire_cooldown = fmaxf(0.0f, game->fire_cooldown - dt);
     game->muzzle_flash_time = fmaxf(0.0f, game->muzzle_flash_time - dt);
+    player->weapon_recoil = approach(player->weapon_recoil, 0.0f, 13.0f, dt);
+
     if (!game->aiming || !(pad->Buttons & PSP_CTRL_RTRIGGER) ||
         game->fire_cooldown > 0.0f)
         return;
 
     game->fire_cooldown = 0.115f;
-    game->muzzle_flash_time = 0.055f;
+    game->muzzle_flash_time = 0.060f;
+    player->weapon_recoil = 1.0f;
     game_audio_play_gun();
-
-    origin_x = camera->position_x;
-    origin_y = camera->position_y;
-    origin_z = camera->position_z;
-    /* Match the exact camera look target so the reticle and hit ray agree. */
-    dir_x = player->x + sinf(player->yaw) * 0.10f - origin_x;
-    dir_y = player->y + 1.02f - origin_y;
-    dir_z = player->z + cosf(player->yaw) * 0.10f - origin_z;
-    {
-        const float direction_length = sqrtf(dir_x * dir_x +
-                                             dir_y * dir_y +
-                                             dir_z * dir_z);
-        if (direction_length > 0.001f) {
-            dir_x /= direction_length;
-            dir_y /= direction_length;
-            dir_z /= direction_length;
-        }
-    }
-
-    for (i = 0; i < GAME_NPC_COUNT; ++i) {
-        const GameNpc *npc = &game->npcs[i];
-        const float dx = npc->x - origin_x;
-        const float dy = 0.95f - origin_y;
-        const float dz = npc->z - origin_z;
-        const float t = dx * dir_x + dy * dir_y + dz * dir_z;
-        float px, py, pz, distance_sq;
-
-        if (!npc->alive || t <= 0.0f || t >= best_t || t > GAME_SHOT_RANGE)
-            continue;
-        px = origin_x + dir_x * t;
-        py = origin_y + dir_y * t;
-        pz = origin_z + dir_z * t;
-        distance_sq = (npc->x - px) * (npc->x - px) +
-                      (0.95f - py) * (0.95f - py) +
-                      (npc->z - pz) * (npc->z - pz);
-        if (distance_sq <= GAME_NPC_HIT_RADIUS * GAME_NPC_HIT_RADIUS) {
-            best_t = t;
-            hit = i;
-        }
-    }
-
-    if (hit >= 0) {
-        GameNpc *npc = &game->npcs[hit];
-        npc->health -= GAME_BULLET_DAMAGE;
-        if (npc->health <= 0.0f) {
-            npc->health = 0.0f;
-            npc->alive = 0;
-            npc->death_time = 0.0f;
-            ++game->kills;
-        }
-    }
 }
 
 void gameplay_update(GameState *game, Player *player, GameCamera *camera,
@@ -298,22 +416,26 @@ void gameplay_update(GameState *game, Player *player, GameCamera *camera,
     if (dt < 0.0f) dt = 0.0f;
     if (dt > 0.05f) dt = 0.05f;
 
-    if (pressed & PSP_CTRL_TRIANGLE) {
+    if (game->transition_state != 0) {
+        update_vehicle_transition(game, player, camera, dt);
+    } else if (pressed & PSP_CTRL_TRIANGLE) {
         if (game->vehicle.occupied) {
-            exit_vehicle(game, player, camera);
+            begin_exit_vehicle(game, player);
+            update_vehicle_transition(game, player, camera, dt);
         } else {
             const float dx = player->x - game->vehicle.x;
             const float dz = player->z - game->vehicle.z;
-            if (dx * dx + dz * dz <= 2.75f * 2.75f)
-                enter_vehicle(game, player, camera);
+            if (dx * dx + dz * dz <= 3.0f * 3.0f) {
+                begin_enter_vehicle(game, player);
+                update_vehicle_transition(game, player, camera, dt);
+            } else {
+                player_update(player, camera, pad, dt);
+            }
         }
-    }
-
-    if (game->vehicle.occupied) {
+    } else if (game->vehicle.occupied) {
         game->aiming = 0;
         player->aiming = 0;
         update_vehicle(game, player, camera, pad, dt);
-        player->previous_buttons = pad->Buttons;
     } else {
         game->aiming = (pad->Buttons & PSP_CTRL_LTRIGGER) != 0;
         player->aiming = game->aiming;
@@ -330,14 +452,10 @@ void gameplay_update(GameState *game, Player *player, GameCamera *camera,
         } else {
             game->step_timer = 0.08f;
         }
-        update_shooting(game, player, camera, pad, dt);
+        update_shooting(game, player, pad, dt);
     }
 
-    {
-        int i;
-        for (i = 0; i < GAME_NPC_COUNT; ++i)
-            if (!game->npcs[i].alive)
-                game->npcs[i].death_time += dt;
-    }
+    if (!game->vehicle.occupied && game->transition_state == 0)
+        player->vehicle_enter_blend = 0.0f;
     game->previous_buttons = pad->Buttons;
 }

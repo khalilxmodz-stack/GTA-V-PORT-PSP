@@ -12,7 +12,6 @@
 
 #include "generated_trevor.h"
 #include "generated_vehicle.h"
-#include "generated_npc.h"
 #include "generated_weapon.h"
 #include "runtime_assets.h"
 #include "animation.h"
@@ -71,13 +70,13 @@ static void setup_directional_light(void)
 
 static void draw_flat_ground(const Player *player)
 {
-    const float half_size = 900.0f;
+    const float half_size = 420.0f;
     const float x0 = player->x - half_size;
     const float x1 = player->x + half_size;
     const float z0 = player->z - half_size;
     const float z1 = player->z + half_size;
-    const float y = -0.065f;
-    const unsigned int color = GU_COLOR(1.0f, 1.0f, 1.0f, 1.0f);
+    const float y = -0.035f;
+    const unsigned int color = GU_COLOR(0.02f, 0.12f, 0.98f, 1.0f);
 
     flat_ground_vertices[0] = (FlatVertex){color, x0, y, z0};
     flat_ground_vertices[1] = (FlatVertex){color, x0, y, z1};
@@ -88,16 +87,14 @@ static void draw_flat_ground(const Player *player)
 
     sceKernelDcacheWritebackRange(flat_ground_vertices, sizeof(flat_ground_vertices));
 
-    /* Re-establish every relevant GU state after the skybox before drawing
-       the ground. The plane is white and writes depth so characters render
-       correctly in front of it. */
+    /* Draw the blue floor independently of stale skybox depth values.
+       The depth buffer is still cleared, so the vehicle and ramps depth-test normally. */
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
     sceGuDisable(GU_BLEND);
     sceGuDisable(GU_CULL_FACE);
-    sceGuEnable(GU_DEPTH_TEST);
-    sceGuDepthFunc(GU_GEQUAL);
-    sceGuDepthMask(GU_FALSE);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuDepthMask(GU_TRUE);
     sceGuColor(0xFFFFFFFF);
     sceGumMatrixMode(GU_MODEL);
     sceGumPushMatrix();
@@ -106,7 +103,68 @@ static void draw_flat_ground(const Player *player)
                     GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
                     6, 0, flat_ground_vertices);
     sceGumPopMatrix();
+    sceGuDepthMask(GU_FALSE);
+    sceGuDepthFunc(GU_GEQUAL);
+    sceGuEnable(GU_DEPTH_TEST);
 }
+
+static void draw_single_ramp(const GameRamp *ramp)
+{
+    const float half = ramp->width * 0.5f;
+    const float length = ramp->length;
+    const float height = ramp->height;
+    const unsigned int top = GU_COLOR(0.34f, 0.39f, 0.48f, 1.0f);
+    const unsigned int side = GU_COLOR(0.12f, 0.17f, 0.28f, 1.0f);
+    const unsigned int edge = GU_COLOR(0.78f, 0.82f, 0.90f, 1.0f);
+    FlatVertex v[18] __attribute__((aligned(16)));
+    ScePspFVector3 translation = {ramp->x, 0.0f, ramp->z};
+
+    /* Sloped upper face: rear edge at ground level, raised front edge. */
+    v[0] = (FlatVertex){top, -half, 0.0f, 0.0f};
+    v[1] = (FlatVertex){top, -half, height, length};
+    v[2] = (FlatVertex){top,  half, height, length};
+    v[3] = (FlatVertex){top, -half, 0.0f, 0.0f};
+    v[4] = (FlatVertex){top,  half, height, length};
+    v[5] = (FlatVertex){top,  half, 0.0f, 0.0f};
+
+    /* Dark side faces and a bright vertical end face make ramp size readable. */
+    v[6]  = (FlatVertex){side, -half, 0.0f, 0.0f};
+    v[7]  = (FlatVertex){side, -half, 0.0f, length};
+    v[8]  = (FlatVertex){side, -half, height, length};
+    v[9]  = (FlatVertex){side,  half, 0.0f, 0.0f};
+    v[10] = (FlatVertex){side,  half, height, length};
+    v[11] = (FlatVertex){side,  half, 0.0f, length};
+    v[12] = (FlatVertex){edge, -half, height, length};
+    v[13] = (FlatVertex){edge, -half, 0.0f, length};
+    v[14] = (FlatVertex){edge,  half, 0.0f, length};
+    v[15] = (FlatVertex){edge, -half, height, length};
+    v[16] = (FlatVertex){edge,  half, 0.0f, length};
+    v[17] = (FlatVertex){edge,  half, height, length};
+
+    sceKernelDcacheWritebackRange(v, sizeof(v));
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_BLEND);
+    sceGuEnable(GU_DEPTH_TEST);
+    sceGuDepthMask(GU_FALSE);
+    sceGumMatrixMode(GU_MODEL);
+    sceGumPushMatrix();
+    sceGumLoadIdentity();
+    sceGumTranslate(&translation);
+    sceGumRotateY(ramp->yaw);
+    sceGumDrawArray(GU_TRIANGLES,
+                    GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                    18, 0, v);
+    sceGumPopMatrix();
+}
+
+static void draw_ramps(const GameState *game)
+{
+    unsigned int i;
+    for (i = 0; i < GAME_RAMP_COUNT; ++i)
+        draw_single_ramp(&game->ramps[i]);
+}
+
 static void draw_contact_shadow(const Player *player)
 {
     ScePspFVector3 translation = {player->x, 0.0f, player->z};
@@ -251,7 +309,7 @@ static SkyVertex sky_vertices[6] __attribute__((aligned(16)));
 
 static void draw_static_model(const GtaMesh *meshes, unsigned int mesh_count,
                               float x, float y, float z, float yaw,
-                              float pitch, float scale, unsigned int tint)
+                              float pitch, float roll, float scale, unsigned int tint)
 {
     unsigned int i;
     ScePspFVector3 translation = {x, y, z};
@@ -262,7 +320,8 @@ static void draw_static_model(const GtaMesh *meshes, unsigned int mesh_count,
     sceGumLoadIdentity();
     sceGumTranslate(&translation);
     sceGumRotateY(yaw);
-    if (pitch != 0.0f) sceGumRotateX(pitch);
+    if (pitch != 0.0f) sceGumRotateX(-pitch);
+    if (roll != 0.0f) sceGumRotateZ(roll);
     sceGumScale(&model_scale);
 
     sceGuEnable(GU_LIGHTING);
@@ -364,40 +423,27 @@ static void draw_skybox(const ScePspFVector3 *eye,
 
 static void draw_game_world(const Player *player, const GameState *game)
 {
-    int i;
     const float yaw = player->yaw;
     const float right_x = cosf(yaw);
     const float right_z = -sinf(yaw);
     const float forward_x = sinf(yaw);
     const float forward_z = cosf(yaw);
+    const GameVehicle *car = &game->vehicle;
 
     draw_static_model(vehicle_meshes, VEHICLE_MESH_COUNT,
-                      game->vehicle.x, 0.0f, game->vehicle.z,
-                      game->vehicle.yaw, 0.0f, 0.0028f, GU_COLOR(0.32f, 0.36f, 0.40f, 1.0f));
-
-    for (i = 0; i < GAME_NPC_COUNT; ++i) {
-        const GameNpc *npc = &game->npcs[i];
-        float npc_y = 0.0f;
-        float npc_pitch = 0.0f;
-        if (!npc->alive) {
-            float fall = npc->death_time / 0.62f;
-            if (fall > 1.0f) fall = 1.0f;
-            fall = fall * fall * (3.0f - 2.0f * fall);
-            npc_pitch = 1.50f * fall;
-            npc_y = 0.04f * (1.0f - fall) +
-                    0.035f * sinf(fall * 3.14159265f) * (1.0f - fall);
-        }
-        draw_static_model(npc_meshes, NPC_MESH_COUNT,
-                          npc->x, npc_y, npc->z,
-                          npc->yaw, npc_pitch, 0.50f, GU_COLOR(0.88f, 0.78f, 0.68f, 1.0f));
-    }
+                      car->x, car->y - car->suspension_compression * 0.10f,
+                      car->z, car->yaw, car->pitch, car->roll,
+                      0.0028f, GU_COLOR(0.38f, 0.42f, 0.48f, 1.0f));
 
     if (!game->vehicle.occupied) {
+        const float recoil = player->weapon_recoil;
         draw_static_model(weapon_meshes, WEAPON_MESH_COUNT,
                           player->x + right_x * 0.22f + forward_x * 0.18f,
-                          player->y + 1.18f,
+                          player->y + 1.18f - recoil * 0.055f,
                           player->z + right_z * 0.22f + forward_z * 0.18f,
-                          yaw - 1.57079632679f, 0.0f, 0.78f, GU_COLOR(0.24f, 0.25f, 0.27f, 1.0f));
+                          yaw - 1.57079632679f, player->aiming ? 0.035f : 0.0f,
+                          0.0f, 0.78f,
+                          GU_COLOR(0.24f, 0.25f, 0.27f, 1.0f));
     }
 }
 
@@ -405,11 +451,10 @@ static void draw_aim_overlay(const GameState *game)
 {
     unsigned int count = 0;
     const int firing = game->muzzle_flash_time > 0.0f;
-    unsigned int color;
+    const unsigned int color = firing ? GU_COLOR(1.0f, 0.05f, 0.03f, 1.0f) :
+                                        GU_COLOR(1.0f, 0.02f, 0.02f, 0.96f);
 
-    if (!game->aiming && !firing) return;
-    color = firing ? GU_COLOR(1.0f, 0.84f, 0.20f, 1.0f) :
-                     GU_COLOR(0.94f, 0.98f, 0.94f, 0.90f);
+    if (!game->aiming) return;
 
     sceGuDisable(GU_DEPTH_TEST);
     sceGuDisable(GU_TEXTURE_2D);
@@ -417,19 +462,12 @@ static void draw_aim_overlay(const GameState *game)
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
 
-    /* A clean + at the exact screen centre. It brightens and expands during
-       the short muzzle-flash window so every shot has a clear centre marker. */
-    if (firing) {
-        count = add_overlay_rect(count, 229, 134, 22, 4, color);
-        count = add_overlay_rect(count, 238, 125, 4, 22, color);
-    } else {
-        count = add_overlay_rect(count, 232, 135, 16, 2, color);
-        count = add_overlay_rect(count, 239, 128, 2, 16, color);
-        count = add_overlay_rect(count, 225, 135, 5, 2,
-                                 GU_COLOR(0.94f, 0.98f, 0.94f, 0.72f));
-        count = add_overlay_rect(count, 250, 135, 5, 2,
-                                 GU_COLOR(0.94f, 0.98f, 0.94f, 0.72f));
-    }
+    /* A bold red horizontal aim line and a fine centre tick while L1 is held. */
+    count = add_overlay_rect(count, 222, 135, 36, firing ? 3 : 2, color);
+    count = add_overlay_rect(count, 239, 126, 2, 20, color);
+    count = add_overlay_rect(count, 235, 133, 10, 5,
+                             GU_COLOR(0.06f, 0.01f, 0.01f, 0.96f));
+    count = add_overlay_rect(count, 238, 134, 4, 3, color);
 
     if (count)
         sceGuDrawArray(GU_SPRITES,
@@ -607,6 +645,7 @@ void render_frame(const Player *player, const GameCamera *camera, const GameStat
 
     draw_skybox(&eye, &target);
     draw_flat_ground(player);
+    draw_ramps(game);
     setup_directional_light();
     if (!game->vehicle.occupied) {
         draw_contact_shadow(player);
