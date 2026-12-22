@@ -165,6 +165,62 @@ static void draw_ramps(const GameState *game)
         draw_single_ramp(&game->ramps[i]);
 }
 
+static void draw_single_barrier(const GameBarrier *barrier)
+{
+    static const unsigned char face_indices[6][6] = {
+        {4,5,6,4,6,7}, {0,3,2,0,2,1},
+        {0,4,7,0,7,3}, {1,2,6,1,6,5},
+        {3,7,6,3,6,2}, {0,1,5,0,5,4}
+    };
+    const unsigned int face_colors[6] = {
+        GU_COLOR(0.38f,0.43f,0.51f,1.0f),
+        GU_COLOR(0.19f,0.23f,0.29f,1.0f),
+        GU_COLOR(0.24f,0.29f,0.36f,1.0f),
+        GU_COLOR(0.24f,0.29f,0.36f,1.0f),
+        GU_COLOR(0.58f,0.63f,0.70f,1.0f),
+        GU_COLOR(0.14f,0.17f,0.22f,1.0f)
+    };
+    const float x = barrier->half_width;
+    const float z = barrier->half_length;
+    const float h = barrier->height;
+    const float corners[8][3] = {
+        {-x,0.0f,-z}, {x,0.0f,-z}, {x,h,-z}, {-x,h,-z},
+        {-x,0.0f,z}, {x,0.0f,z}, {x,h,z}, {-x,h,z}
+    };
+    FlatVertex vertices[36] __attribute__((aligned(16)));
+    ScePspFVector3 translation = {barrier->x,0.0f,barrier->z};
+    unsigned int face, corner, out = 0;
+
+    for (face = 0; face < 6; ++face) {
+        for (corner = 0; corner < 6; ++corner) {
+            const unsigned int index = face_indices[face][corner];
+            vertices[out++] = (FlatVertex){face_colors[face],
+                corners[index][0], corners[index][1], corners[index][2]};
+        }
+    }
+    sceKernelDcacheWritebackRange(vertices,sizeof(vertices));
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGuDisable(GU_BLEND);
+    sceGuEnable(GU_DEPTH_TEST);
+    sceGumMatrixMode(GU_MODEL);
+    sceGumPushMatrix();
+    sceGumLoadIdentity();
+    sceGumTranslate(&translation);
+    sceGumRotateY(barrier->yaw);
+    sceGumDrawArray(GU_TRIANGLES,
+                    GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                    36,0,vertices);
+    sceGumPopMatrix();
+}
+
+static void draw_barriers(const GameState *game)
+{
+    unsigned int i;
+    for (i = 0; i < GAME_BARRIER_COUNT; ++i)
+        draw_single_barrier(&game->barriers[i]);
+}
+
 static void draw_contact_shadow(const Player *player)
 {
     ScePspFVector3 translation = {player->x, 0.0f, player->z};
@@ -421,6 +477,85 @@ static void draw_skybox(const ScePspFVector3 *eye,
     sceGuEnable(GU_DEPTH_TEST);
 }
 
+static void draw_vehicle_wheel(const GameVehicle *car, unsigned int wheel_index)
+{
+    const GtaMesh *meshes = 0;
+    unsigned int mesh_count = 0, i;
+    const float scale_value = 0.0028f;
+    ScePspFVector3 translation = {car->x,car->y,car->z};
+    ScePspFVector3 model_scale = {scale_value,scale_value,scale_value};
+    ScePspFVector3 wheel_offset;
+
+    switch (wheel_index) {
+        case 0: meshes = vehicle_wheel_0_meshes; mesh_count = VEHICLE_WHEEL_0_MESH_COUNT; break;
+        case 1: meshes = vehicle_wheel_1_meshes; mesh_count = VEHICLE_WHEEL_1_MESH_COUNT; break;
+        case 2: meshes = vehicle_wheel_2_meshes; mesh_count = VEHICLE_WHEEL_2_MESH_COUNT; break;
+        default: meshes = vehicle_wheel_3_meshes; mesh_count = VEHICLE_WHEEL_3_MESH_COUNT; break;
+    }
+    wheel_offset.x = vehicle_wheel_pivots[wheel_index][0] * scale_value;
+    wheel_offset.y = vehicle_wheel_pivots[wheel_index][1] * scale_value +
+                     car->wheels[wheel_index].suspension;
+    wheel_offset.z = vehicle_wheel_pivots[wheel_index][2] * scale_value;
+
+    sceGumMatrixMode(GU_MODEL);
+    sceGumPushMatrix();
+    sceGumLoadIdentity();
+    sceGumTranslate(&translation);
+    sceGumRotateY(car->yaw);
+    if (car->pitch != 0.0f) sceGumRotateX(-car->pitch);
+    if (car->roll != 0.0f) sceGumRotateZ(car->roll);
+    sceGumTranslate(&wheel_offset);
+    if (wheel_index == 1 || wheel_index == 3)
+        sceGumRotateY(car->wheels[wheel_index].steer);
+    sceGumRotateX(car->wheels[wheel_index].spin);
+    sceGumScale(&model_scale);
+
+    sceGuEnable(GU_LIGHTING);
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuColor(GU_COLOR(0.14f,0.15f,0.17f,1.0f));
+    for (i = 0; i < mesh_count; ++i) {
+        const GtaMesh *mesh = &meshes[i];
+        if (mesh->texture != 0) {
+            sceGuEnable(GU_TEXTURE_2D);
+            sceGuTexMode(GU_PSM_5650,0,0,GU_FALSE);
+            sceGuTexImage(0,mesh->texture->width,mesh->texture->height,
+                          mesh->texture->width,mesh->texture->pixels);
+            sceGuTexFilter(GU_LINEAR,GU_LINEAR);
+            sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGB);
+            sceGuTexFlush();
+        } else {
+            sceGuDisable(GU_TEXTURE_2D);
+        }
+        sceGumDrawArray(GU_TRIANGLES,
+                        GU_TEXTURE_32BITF | GU_NORMAL_32BITF |
+                        GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                        mesh->vertex_count,0,mesh->vertices);
+    }
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGumPopMatrix();
+}
+
+static void draw_vehicle(const GameVehicle *car, const Player *player, float distance_sq)
+{
+    unsigned int i;
+    if (distance_sq > 3600.0f)
+        return;
+
+    draw_static_model(vehicle_meshes,VEHICLE_MESH_COUNT,
+                      car->x,car->y - car->suspension_compression * 0.065f,
+                      car->z,car->yaw,car->pitch,car->roll,
+                      0.0028f,GU_COLOR(0.40f,0.45f,0.52f,1.0f));
+
+    /* At long range, the single-batch body remains visible; wheel detail is
+       culled beyond the useful close-up range to save GE vertex throughput. */
+    if (distance_sq < 2500.0f) {
+        for (i = 0; i < GAME_WHEEL_COUNT; ++i)
+            draw_vehicle_wheel(car,i);
+    }
+    (void)player;
+}
+
 static void draw_game_world(const Player *player, const GameState *game)
 {
     const float yaw = player->yaw;
@@ -428,22 +563,21 @@ static void draw_game_world(const Player *player, const GameState *game)
     const float right_z = -sinf(yaw);
     const float forward_x = sinf(yaw);
     const float forward_z = cosf(yaw);
-    const GameVehicle *car = &game->vehicle;
+    const float dx = game->vehicle.x - player->x;
+    const float dz = game->vehicle.z - player->z;
+    const float distance_sq = dx * dx + dz * dz;
 
-    draw_static_model(vehicle_meshes, VEHICLE_MESH_COUNT,
-                      car->x, car->y - car->suspension_compression * 0.10f,
-                      car->z, car->yaw, car->pitch, car->roll,
-                      0.0028f, GU_COLOR(0.38f, 0.42f, 0.48f, 1.0f));
+    draw_vehicle(&game->vehicle,player,distance_sq);
 
     if (!game->vehicle.occupied) {
         const float recoil = player->weapon_recoil;
-        draw_static_model(weapon_meshes, WEAPON_MESH_COUNT,
+        draw_static_model(weapon_meshes,WEAPON_MESH_COUNT,
                           player->x + right_x * 0.22f + forward_x * 0.18f,
                           player->y + 1.18f - recoil * 0.055f,
                           player->z + right_z * 0.22f + forward_z * 0.18f,
-                          yaw - 1.57079632679f, player->aiming ? 0.035f : 0.0f,
-                          0.0f, 0.78f,
-                          GU_COLOR(0.24f, 0.25f, 0.27f, 1.0f));
+                          yaw - 1.57079632679f,player->aiming ? 0.035f : 0.0f,
+                          0.0f,0.78f,
+                          GU_COLOR(0.24f,0.25f,0.27f,1.0f));
     }
 }
 
@@ -646,6 +780,7 @@ void render_frame(const Player *player, const GameCamera *camera, const GameStat
     draw_skybox(&eye, &target);
     draw_flat_ground(player);
     draw_ramps(game);
+    draw_barriers(game);
     setup_directional_light();
     if (!game->vehicle.occupied) {
         draw_contact_shadow(player);
