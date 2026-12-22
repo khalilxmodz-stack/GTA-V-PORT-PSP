@@ -1,3 +1,4 @@
+.DEFAULT_GOAL := all
 TARGET = GTA5PORT
 OBJS = src/main.o src/player.o src/render.o
 INCDIR = src
