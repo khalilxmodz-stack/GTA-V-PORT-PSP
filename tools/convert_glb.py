@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Convert a static GLB model into PSP-friendly C arrays with RGB565 textures."""
+import argparse
+import json
+import struct
+import zlib
+from pathlib import Path
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+def read_glb(path):
+    data = Path(path).read_bytes()
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise ValueError("Input is not a valid GLB file")
+    version, total_length = struct.unpack_from("<II", data, 4)
+    if version != 2 or total_length > len(data):
+        raise ValueError("Only GLB 2.0 is supported")
+    offset, document, binary = 12, None, b""
+    while offset + 8 <= total_length:
+        chunk_length, chunk_type = struct.unpack_from("<II", data, offset)
+        offset += 8
+        chunk = data[offset:offset + chunk_length]
+        offset += chunk_length
+        if chunk_type == 0x4E4F534A:
+            document = json.loads(chunk.decode("utf-8").rstrip(" \t\r\n\0"))
+        elif chunk_type == 0x004E4942:
+            binary = chunk
+    if document is None:
+        raise ValueError("GLB has no JSON chunk")
+    return document, binary
+
+def decode_png(data):
+    if not data.startswith(PNG_SIGNATURE):
+        raise ValueError("Embedded texture is not PNG")
+    offset, width, height = 8, None, None
+    bit_depth = color_type = interlace = None
+    compressed, palette, transparency = bytearray(), b"", b""
+    while offset + 12 <= len(data):
+        length = struct.unpack_from(">I", data, offset)[0]
+        kind = data[offset + 4:offset + 8]
+        payload = data[offset + 8:offset + 8 + length]
+        offset += 12 + length
+        if kind == b"IHDR":
+            width, height, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", payload)
+        elif kind == b"IDAT":
+            compressed.extend(payload)
+        elif kind == b"PLTE":
+            palette = payload
+        elif kind == b"tRNS":
+            transparency = payload
+        elif kind == b"IEND":
+            break
+    if not width or not height or interlace != 0:
+        raise ValueError("Unsupported PNG dimensions or interlacing")
+    if bit_depth not in (8, 4, 2, 1):
+        raise ValueError("Unsupported PNG bit depth")
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color_type)
+    if channels is None or (color_type != 3 and bit_depth != 8):
+        raise ValueError("Unsupported PNG color type or bit depth")
+    raw = zlib.decompress(bytes(compressed))
+    row_bytes = (width * channels * bit_depth + 7) // 8
+    bpp = max(1, (channels * bit_depth + 7) // 8)
+    rows, previous, cursor = [], bytearray(row_bytes), 0
+    for _ in range(height):
+        filter_type = raw[cursor]
+        cursor += 1
+        source = raw[cursor:cursor + row_bytes]
+        cursor += row_bytes
+        row = bytearray(row_bytes)
+        for i in range(row_bytes):
+            left = row[i - bpp] if i >= bpp else 0
+            up = previous[i]
+            upper_left = previous[i - bpp] if i >= bpp else 0
+            if filter_type == 0:
+                predictor = 0
+            elif filter_type == 1:
+                predictor = left
+            elif filter_type == 2:
+                predictor = up
+            elif filter_type == 3:
+                predictor = (left + up) // 2
+            elif filter_type == 4:
+                estimate = left + up - upper_left
+                pa, pb, pc = abs(estimate - left), abs(estimate - up), abs(estimate - upper_left)
+                predictor = left if pa <= pb and pa <= pc else (up if pb <= pc else upper_left)
+            else:
+                raise ValueError("Unknown PNG row filter")
+            row[i] = (source[i] + predictor) & 0xFF
+        rows.append(row)
+        previous = row
+    rgb = bytearray(width * height * 3)
+    for y, row in enumerate(rows):
+        for x in range(width):
+            if color_type == 6:
+                r, g, b = row[x * 4:x * 4 + 3]
+            elif color_type == 2:
+                r, g, b = row[x * 3:x * 3 + 3]
+            elif color_type == 0:
+                r = g = b = row[x]
+            elif color_type == 4:
+                r = g = b = row[x * 2]
+            else:
+                bit = x * bit_depth
+                shift = 8 - bit_depth - (bit % 8)
+                index = (row[bit // 8] >> shift) & ((1 << bit_depth) - 1)
+                pos = index * 3
+                if pos + 2 >= len(palette):
+                    raise ValueError("Indexed PNG has an invalid palette index")
+                r, g, b = palette[pos:pos + 3]
+                if transparency and index < len(transparency):
+                    alpha = transparency[index]
+                    r, g, b = (r * alpha // 255, g * alpha // 255, b * alpha // 255)
+            target = (y * width + x) * 3
+            rgb[target:target + 3] = bytes((r, g, b))
+    return width, height, rgb
+
+def resize_rgb(width, height, rgb, maximum):
+    scale = min(1.0, float(maximum) / max(width, height))
+    out_w = max(1, min(maximum, int(round(width * scale))))
+    out_h = max(1, min(maximum, int(round(height * scale))))
+    output = bytearray(out_w * out_h * 3)
+    for y in range(out_h):
+        source_y = min(height - 1, int(y * height / out_h))
+        for x in range(out_w):
+            source_x = min(width - 1, int(x * width / out_w))
+            source = (source_y * width + source_x) * 3
+            target = (y * out_w + x) * 3
+            output[target:target + 3] = rgb[source:source + 3]
+    return out_w, out_h, output
+
+def to_rgb565(rgb):
+    return [((rgb[i] >> 3) << 11) | ((rgb[i + 1] >> 2) << 5) | (rgb[i + 2] >> 3)
+            for i in range(0, len(rgb), 3)]
+
+def identity_matrix():
+    return [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+def multiply_matrix(a, b):
+    result = [0.0] * 16
+    for column in range(4):
+        for row in range(4):
+            result[column * 4 + row] = sum(
+                a[k * 4 + row] * b[column * 4 + k] for k in range(4))
+    return result
+
+def node_matrix(node):
+    if "matrix" in node:
+        return [float(v) for v in node["matrix"]]
+    tx, ty, tz = node.get("translation", (0.0, 0.0, 0.0))
+    sx, sy, sz = node.get("scale", (1.0, 1.0, 1.0))
+    qx, qy, qz, qw = node.get("rotation", (0.0, 0.0, 0.0, 1.0))
+    return [
+        (1 - 2*qy*qy - 2*qz*qz) * sx, (2*qx*qy + 2*qw*qz) * sx,
+        (2*qx*qz - 2*qw*qy) * sx, 0.0,
+        (2*qx*qy - 2*qw*qz) * sy, (1 - 2*qx*qx - 2*qz*qz) * sy,
+        (2*qy*qz + 2*qw*qx) * sy, 0.0,
+        (2*qx*qz + 2*qw*qy) * sz, (2*qy*qz - 2*qw*qx) * sz,
+        (1 - 2*qx*qx - 2*qy*qy) * sz, 0.0,
+        tx, ty, tz, 1.0]
+
+def accessor_values(document, binary, accessor_index):
+    accessor = document["accessors"][accessor_index]
+    view = document["bufferViews"][accessor["bufferView"]]
+    formats = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}
+    component_format = formats.get(accessor["componentType"])
+    if component_format is None:
+        raise ValueError("Unsupported glTF accessor component type")
+    components = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[accessor["type"]]
+    size = struct.calcsize("<" + component_format) * components
+    stride = view.get("byteStride", size)
+    start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    return [struct.unpack_from("<" + component_format * components,
+                               binary, start + item * stride)
+            for item in range(accessor["count"])]
+
+def build_world_matrices(document):
+    nodes = document.get("nodes", [])
+    world = [None] * len(nodes)
+    def visit(index, parent):
+        world[index] = multiply_matrix(parent, node_matrix(nodes[index]))
+        for child in nodes[index].get("children", []):
+            visit(child, world[index])
+    scene_index = document.get("scene", 0)
+    roots = document.get("scenes", [{}])[scene_index].get("nodes", [])
+    for root in roots:
+        visit(root, identity_matrix())
+    for index in range(len(nodes)):
+        if world[index] is None:
+            visit(index, identity_matrix())
+    return world
+
+def transform_position(matrix, point):
+    x, y, z = point
+    return (matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+            matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+            matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14])
+
+def emit_array(lines, c_type, name, values, per_line=12):
+    lines.append("static const %s %s[%d] __attribute__((aligned(16))) = {" %
+                 (c_type, name, len(values)))
+    for start in range(0, len(values), per_line):
+        lines.append("    " + ", ".join(str(value) for value in values[start:start + per_line]) + ",")
+    lines.extend(["};", ""])
+
+def convert(input_path, output_path, maximum_texture):
+    document, binary = read_glb(input_path)
+    world_matrices = build_world_matrices(document)
+    texture_pixels, texture_sizes = [], []
+    for image in document.get("images", []):
+        view = document["bufferViews"][image["bufferView"]]
+        start = view.get("byteOffset", 0)
+        png = binary[start:start + view["byteLength"]]
+        width, height, rgb = decode_png(png)
+        width, height, rgb = resize_rgb(width, height, rgb, maximum_texture)
+        texture_sizes.append((width, height))
+        texture_pixels.append(to_rgb565(rgb))
+
+    texture_lookup = [texture.get("source", -1) for texture in document.get("textures", [])]
+    meshes, all_positions = [], []
+    for node_index, node in enumerate(document.get("nodes", [])):
+        if "mesh" not in node:
+            continue
+        source_mesh = document["meshes"][node["mesh"]]
+        for primitive in source_mesh.get("primitives", []):
+            if primitive.get("mode", 4) != 4:
+                continue
+            attributes = primitive["attributes"]
+            positions = accessor_values(document, binary, attributes["POSITION"])
+            texcoords = (accessor_values(document, binary, attributes["TEXCOORD_0"])
+                         if "TEXCOORD_0" in attributes else [(0.0, 0.0)] * len(positions))
+            indices = ([v[0] for v in accessor_values(document, binary, primitive["indices"])]
+                       if "indices" in primitive else list(range(len(positions))))
+            transformed = [transform_position(world_matrices[node_index], p) for p in positions]
+            all_positions.extend(transformed)
+            material_index = primitive.get("material", -1)
+            image_index = -1
+            if material_index >= 0:
+                material = document.get("materials", [])[material_index]
+                texture_ref = material.get("pbrMetallicRoughness", {}).get(
+                    "baseColorTexture", {}).get("index", -1)
+                if 0 <= texture_ref < len(texture_lookup):
+                    image_index = texture_lookup[texture_ref]
+            vertices = []
+            for triangle in range(0, len(indices) - 2, 3):
+                for index in indices[triangle:triangle + 3]:
+                    x, y, z = transformed[index]
+                    u, v = texcoords[index]
+                    vertices.append((float(u), float(v), x, y, z))
+            if vertices:
+                meshes.append((vertices, image_index))
+
+    if not meshes or not all_positions:
+        raise ValueError("No triangle meshes were found in the GLB")
+    min_x = min(p[0] for p in all_positions)
+    max_x = max(p[0] for p in all_positions)
+    min_y = min(p[1] for p in all_positions)
+    max_y = max(p[1] for p in all_positions)
+    min_z = min(p[2] for p in all_positions)
+    max_z = max(p[2] for p in all_positions)
+    center_x = (min_x + max_x) * 0.5
+    center_z = (min_z + max_z) * 0.5
+
+    lines = [
+        "/* Generated by tools/convert_glb.py. Do not edit by hand. */",
+        "#ifndef GTA5PORT_GENERATED_MODEL_H",
+        "#define GTA5PORT_GENERATED_MODEL_H",
+        "#include <stddef.h>",
+        "typedef struct { float u, v, x, y, z; } GtaVertex;",
+        "typedef struct { unsigned short width, height; const unsigned short *pixels; } GtaTexture;",
+        "typedef struct { const GtaVertex *vertices; unsigned int vertex_count; const GtaTexture *texture; } GtaMesh;",
+        ""
+    ]
+    for index, pixels in enumerate(texture_pixels):
+        emit_array(lines, "unsigned short", "gta_texture_%d_pixels" % index, pixels)
+    lines.append("static const GtaTexture gta_textures[] = {")
+    for index, (width, height) in enumerate(texture_sizes):
+        lines.append("    {%d, %d, gta_texture_%d_pixels}," % (width, height, index))
+    lines.extend(["};", ""])
+    for mesh_index, (vertices, _) in enumerate(meshes):
+        lines.append("static const GtaVertex gta_mesh_%d_vertices[%d] __attribute__((aligned(16))) = {" %
+                     (mesh_index, len(vertices)))
+        for u, v, x, y, z in vertices:
+            lines.append("    {%.6ff, %.6ff, %.6ff, %.6ff, %.6ff}," %
+                         (u, v, x - center_x, y - min_y, z - center_z))
+        lines.extend(["};", ""])
+    lines.append("static const GtaMesh gta_meshes[] = {")
+    for index, (vertices, image_index) in enumerate(meshes):
+        texture_ref = ("&gta_textures[%d]" % image_index
+                       if 0 <= image_index < len(texture_sizes) else "0")
+        lines.append("    {gta_mesh_%d_vertices, %d, %s}," %
+                     (index, len(vertices), texture_ref))
+    lines.append("};")
+    lines.append("#define GTA_MESH_COUNT (sizeof(gta_meshes) / sizeof(gta_meshes[0]))")
+    lines.append("#endif")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(output_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    triangles = sum(len(vertices) // 3 for vertices, _ in meshes)
+    print("Converted %d mesh parts, %d triangles, %d textures -> %s" %
+          (len(meshes), triangles, len(texture_pixels), output_path))
+    print("Model bounds: %.3f x %.3f x %.3f units" %
+          (max_x - min_x, max_y - min_y, max_z - min_z))
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--max-texture", type=int, default=256)
+    args = parser.parse_args()
+    if args.max_texture < 16:
+        raise SystemExit("--max-texture must be at least 16")
+    convert(args.input, args.output, args.max_texture)
+
+if __name__ == "__main__":
+    main()
