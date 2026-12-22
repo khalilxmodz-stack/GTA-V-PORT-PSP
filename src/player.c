@@ -115,7 +115,6 @@ static void update_camera(Player *player, GameCamera *camera,
 {
     const unsigned int buttons = pad->Buttons;
     float desired_x, desired_y, desired_z;
-    float target_x, target_y, target_z;
     float sin_yaw, cos_yaw;
 
     if (buttons & PSP_CTRL_LTRIGGER)
@@ -157,9 +156,6 @@ static void update_camera(Player *player, GameCamera *camera,
     desired_z = player->z - cos_yaw * camera->distance +
                 sin_yaw * camera->shoulder_offset;
 
-    target_x = player->x;
-    target_y = player->y + 1.02f;
-    target_z = player->z;
     if (!camera->initialized) {
         camera->position_x = desired_x;
         camera->position_y = desired_y;
