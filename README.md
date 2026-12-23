@@ -51,15 +51,15 @@ These are prototype implementations. They are not intended to match the quality,
 
 ## Vehicle model size and PSP limitations
 
-The Albany source model contains **97,690 triangles** before conversion. The build applies a dedicated wheel-only budget while preserving the body mesh detail:
+The Albany source model contains **97,690 triangles** before conversion. The current PSP build preserves the vehicle body and applies a separate hard budget to the four animated wheel groups:
 
 | Part | Source triangles | Built triangles |
 |---|---:|---:|
-| Vehicle body | 14,654 | 14,654 |
-| Four wheel groups combined | 83,036 | **At most 10,000** |
-| **Total vehicle** | **97,690** | **At most 24,654** |
+| Vehicle body | 32,706 | 32,706 |
+| Four wheel groups combined | 64,984 | **10,000** |
+| **Total vehicle** | **97,690** | **42,706** |
 
-The 10,000-triangle limit applies to all four animated wheel groups together, not to each wheel individually. The converter distributes the budget across wheel material batches and keeps all four wheel pivots separate for steering, spin, and suspension. This reduces wheel geometry by at least 87% while retaining the original vehicle body geometry. Distance checks still cull wheel detail at longer ranges; they are not a complete Level of Detail system or a guarantee of a stable frame rate.
+The 10,000-triangle budget applies to all four wheels together (2,500 triangles per wheel in this build), not to each wheel separately. The converter keeps the four wheel pivots separate for independent steering, spin, and suspension. This reduces wheel geometry by approximately **84.6%** while preserving the body mesh. Distance checks still cull wheel detail at longer ranges; they are not a complete Level of Detail system or a guarantee of a stable frame rate.
 
 Other generated model budgets:
 
