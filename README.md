@@ -67,10 +67,12 @@ The 10,000-triangle budget applies to all four wheels together (2,500 triangles 
 
 Other generated model budgets:
 
-| Model | Triangle count |
-|---|---:|
-| Trevor | Up to 5,000 |
-| AK-47 | 600 |
+| Model | Triangle count | Texture limit |
+|---|---:|---:|
+| Trevor | Up to 4,000 | 96 × 96 px maximum |
+| AK-47 | 600 | 64 × 64 px maximum |
+
+Trevor's eight texture images are capped at 96 px on the longest side (down from 128 px), and its geometry budget is reduced from 5,000 to 4,000 triangles. This trades a little distant/small-detail sharpness for a smaller static model, animated-vertex buffer, and texture footprint on the PSP.
 
 The PSP has strict limits in processing power, memory bandwidth, and graphics throughput. Performance can vary significantly between real PSP hardware and PPSSPP, and also depends on the device and emulator settings. No fixed FPS target is promised.
 
