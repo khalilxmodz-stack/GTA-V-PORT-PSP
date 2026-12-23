@@ -25,6 +25,13 @@ static unsigned int __attribute__((aligned(16))) display_list[262144];
 static GtaVertex *animated_mesh_vertices[TREVOR_MESH_COUNT];
 static float last_animation_time = -1.0f;
 
+static float render_clampf(float value, float low, float high)
+{
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
+}
+
 typedef struct { float x, y, z; } ShadowVertex;
 typedef struct {
     unsigned int color;
@@ -640,6 +647,59 @@ static void draw_muzzle_flash(const Player *player, const GameState *game)
                    6, 0, flash);
 }
 
+static void draw_weapon_tracer(const GameState *game)
+{
+    FlatVertex line[2] __attribute__((aligned(16)));
+    FlatVertex sparks[6] __attribute__((aligned(16)));
+    const float tracer_alpha = render_clampf(game->bullet_tracer_time / 0.060f, 0.0f, 1.0f);
+    const float impact_alpha = render_clampf(game->impact_time / 0.18f, 0.0f, 1.0f);
+
+    if (game->bullet_tracer_time <= 0.0f && game->impact_time <= 0.0f)
+        return;
+
+    sceGuDisable(GU_TEXTURE_2D);
+    sceGuDisable(GU_LIGHTING);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+
+    if (game->bullet_tracer_time > 0.0f) {
+        const unsigned int color = GU_COLOR(1.0f, 0.82f, 0.38f,
+                                             0.88f * tracer_alpha);
+        line[0] = (FlatVertex){color, game->tracer_start_x,
+                               game->tracer_start_y, game->tracer_start_z};
+        line[1] = (FlatVertex){color, game->tracer_end_x,
+                               game->tracer_end_y, game->tracer_end_z};
+        sceKernelDcacheWritebackRange(line, sizeof(line));
+        sceGuDrawArray(GU_LINES,
+                       GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                       2, 0, line);
+    }
+
+    if (game->impact_time > 0.0f) {
+        const float radius = 0.045f + (1.0f - impact_alpha) * 0.045f;
+        const unsigned int color = GU_COLOR(1.0f, 0.48f, 0.12f, impact_alpha);
+        sparks[0] = (FlatVertex){color, game->impact_x - radius,
+                                 game->impact_y, game->impact_z};
+        sparks[1] = (FlatVertex){color, game->impact_x + radius,
+                                 game->impact_y, game->impact_z};
+        sparks[2] = (FlatVertex){color, game->impact_x,
+                                 game->impact_y - radius, game->impact_z};
+        sparks[3] = (FlatVertex){color, game->impact_x,
+                                 game->impact_y + radius, game->impact_z};
+        sparks[4] = (FlatVertex){color, game->impact_x,
+                                 game->impact_y, game->impact_z - radius};
+        sparks[5] = (FlatVertex){color, game->impact_x,
+                                 game->impact_y, game->impact_z + radius};
+        sceKernelDcacheWritebackRange(sparks, sizeof(sparks));
+        sceGuDrawArray(GU_LINES,
+                       GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
+                       6, 0, sparks);
+    }
+
+    sceGuDisable(GU_BLEND);
+    sceGuEnable(GU_DEPTH_TEST);
+}
+
 static const unsigned char *font_glyph(char ch)
 {
     static const unsigned char glyphs[16][7] = {
@@ -788,6 +848,7 @@ void render_frame(const Player *player, const GameCamera *camera, const GameStat
     }
     draw_game_world(player, game);
     if (!game->vehicle.occupied) draw_muzzle_flash(player, game);
+    draw_weapon_tracer(game);
     draw_fps_overlay(fps);
     draw_aim_overlay(game);
 

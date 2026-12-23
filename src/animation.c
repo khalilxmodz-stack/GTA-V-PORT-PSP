@@ -67,7 +67,7 @@ void animation_deform_vertices(const GtaVertex *source,
     const float idle_breath = (1.0f - gait) * (1.0f - air) *
                               sinf(player->animation_time * 1.7f) * 0.006f;
     const float jump_tuck = air * (0.10f + 0.15f * clampf(player->air_time * 2.0f, 0.0f, 1.0f));
-    const float landing_crouch = land * 0.14f;
+    const float landing_crouch = land * (0.14f + 0.18f * player->landing_impact);
     RotationX leg[2], knee[2], ankle[2], arm[2], elbow[2], wrist[2], head;
     RotationX jump_leg[2], jump_arm[2], torso_lean_rotation;
     float cycle_values[2];
@@ -91,6 +91,7 @@ void animation_deform_vertices(const GtaVertex *source,
             -cycle * arm_amplitude * (1.0f - aim) +
             (side_index == 0 ? 0.70f : 0.78f) * aim +
             (side_index == 0 ? 0.36f : 0.18f) * vehicle_enter +
+            (side_index == 0 ? -1.0f : 1.0f) * player->landing_impact * land * 0.22f +
             0.11f * recoil,
             1.43f, 0.0f);
         elbow[side_index] = make_rotation(
@@ -112,7 +113,8 @@ void animation_deform_vertices(const GtaVertex *source,
     torso_lean_rotation = make_rotation(
         gait * (0.025f + 0.045f * run + 0.075f * sprint) + 0.018f * aim +
         air * (player->vy > 0.0f ? 0.035f : -0.025f) +
-        0.055f * aim + 0.085f * vehicle_enter + 0.025f * recoil,
+        0.055f * aim + 0.085f * vehicle_enter +
+        player->landing_impact * land * 0.045f + 0.025f * recoil,
         0.98f, 0.0f);
 
     for (i = 0; i < vertex_count; ++i) {

@@ -146,7 +146,9 @@ static void update_camera(Player *player, GameCamera *camera,
 
     camera->yaw += angle_delta(camera->yaw, camera->target_yaw) *
                    (1.0f - expf(-9.0f * dt));
-    camera->pitch = approach(camera->pitch, camera->target_pitch, 5.0f, dt);
+    camera->pitch = approach(camera->pitch,
+                              camera->target_pitch + player->weapon_recoil * 0.045f,
+                              5.0f, dt);
     camera->distance = approach(camera->distance, camera->target_distance, 4.0f, dt);
 
     {
@@ -248,6 +250,7 @@ void player_update(Player *player, GameCamera *camera,
     unsigned int pressed;
     int run_requested, sprint_requested;
     int was_grounded;
+    float vertical_impact = 0.0f;
 
     if (dt <= 0.0f) return;
     dt = clampf(dt, 0.0f, 0.05f);
@@ -350,6 +353,7 @@ void player_update(Player *player, GameCamera *camera,
         player->air_time += dt;
     }
 
+    vertical_impact = player->vy;
     player->x += player->vx * dt;
     player->y += player->vy * dt;
     player->z += player->vz * dt;
@@ -357,12 +361,22 @@ void player_update(Player *player, GameCamera *camera,
     capsule_resolve_world(player);
 
     if (!was_grounded && player->grounded) {
-        /* A short landing state blends into idle or locomotion. */
-        player->landing_timer = LANDING_SECONDS;
+        const float impact_speed = fabsf(vertical_impact);
+        player->landing_impact = clampf(impact_speed / 8.5f, 0.0f, 1.0f);
+        player->landing_timer = LANDING_SECONDS +
+                                clampf(impact_speed * 0.026f, 0.0f, 0.22f);
         player->air_time = 0.0f;
+        /* A hard landing briefly absorbs forward momentum instead of snapping
+           straight back to full running speed. */
+        if (impact_speed > 5.0f) {
+            const float retain = 1.0f - player->landing_impact * 0.13f;
+            player->vx *= retain;
+            player->vz *= retain;
+        }
     } else if (player->grounded && player->landing_timer > 0.0f) {
         player->landing_timer = fmaxf(0.0f, player->landing_timer - dt);
     }
+    player->landing_impact = approach(player->landing_impact, 0.0f, 2.6f, dt);
 
     horizontal_speed = vector_length(player->vx, player->vz);
     if (player->aiming) {

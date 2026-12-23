@@ -119,63 +119,183 @@ static void sample_wheel_ground(const GameState *game, const GameVehicle *car,
 static void resolve_barrier_collision(GameState *game)
 {
     GameVehicle *car = &game->vehicle;
-    const float cosine = cosf(car->yaw);
-    const float sine = sinf(car->yaw);
-    const float forward_x = sine;
-    const float forward_z = cosine;
-    const float right_x = cosine;
-    const float right_z = -sine;
-    float velocity_x = forward_x * car->speed + right_x * car->lateral_speed;
-    float velocity_z = forward_z * car->speed + right_z * car->lateral_speed;
+    const float car_c = cosf(car->yaw), car_s = sinf(car->yaw);
+    const float car_right_x = car_c, car_right_z = -car_s;
+    const float car_forward_x = car_s, car_forward_z = car_c;
+    unsigned int pass;
     int i;
 
+    /* Two inexpensive SAT passes prevent barriers from pushing the vehicle
+       back through a previous contact. The car and barriers are 2D OBBs. */
+    for (pass = 0; pass < 2; ++pass) {
+        for (i = 0; i < GAME_BARRIER_COUNT; ++i) {
+            const GameBarrier *barrier = &game->barriers[i];
+            const float bc = cosf(barrier->yaw), bs = sinf(barrier->yaw);
+            const float barrier_right_x = bc, barrier_right_z = -bs;
+            const float barrier_forward_x = bs, barrier_forward_z = bc;
+            const float axes[4][2] = {
+                {car_right_x, car_right_z}, {car_forward_x, car_forward_z},
+                {barrier_right_x, barrier_right_z},
+                {barrier_forward_x, barrier_forward_z}
+            };
+            const float dx = car->x - barrier->x;
+            const float dz = car->z - barrier->z;
+            float best_overlap = 1000000.0f;
+            float normal_x = 0.0f, normal_z = 0.0f;
+            int separated = 0, axis_index;
+
+            if (car->y > barrier->height + 0.85f)
+                continue;
+
+            for (axis_index = 0; axis_index < 4; ++axis_index) {
+                const float ax = axes[axis_index][0];
+                const float az = axes[axis_index][1];
+                const float car_radius =
+                    GAME_CAR_HALF_WIDTH * fabsf(ax * car_right_x + az * car_right_z) +
+                    GAME_CAR_HALF_LENGTH * fabsf(ax * car_forward_x + az * car_forward_z);
+                const float barrier_radius =
+                    barrier->half_width * fabsf(ax * barrier_right_x + az * barrier_right_z) +
+                    barrier->half_length * fabsf(ax * barrier_forward_x + az * barrier_forward_z);
+                const float signed_distance = dx * ax + dz * az;
+                const float overlap = car_radius + barrier_radius - fabsf(signed_distance);
+
+                if (overlap <= 0.0f) {
+                    separated = 1;
+                    break;
+                }
+                if (overlap < best_overlap) {
+                    const float sign = signed_distance >= 0.0f ? 1.0f : -1.0f;
+                    best_overlap = overlap;
+                    normal_x = ax * sign;
+                    normal_z = az * sign;
+                }
+            }
+
+            if (separated || best_overlap >= 1000000.0f)
+                continue;
+
+            car->x += normal_x * (best_overlap + 0.025f);
+            car->z += normal_z * (best_overlap + 0.025f);
+
+            {
+                const float forward_x = sinf(car->yaw);
+                const float forward_z = cosf(car->yaw);
+                const float right_x = cosf(car->yaw);
+                const float right_z = -sinf(car->yaw);
+                float velocity_x = forward_x * car->speed + right_x * car->lateral_speed;
+                float velocity_z = forward_z * car->speed + right_z * car->lateral_speed;
+                const float normal_speed = velocity_x * normal_x + velocity_z * normal_z;
+
+                if (normal_speed < 0.0f) {
+                    const float impact = -normal_speed;
+                    const float restitution = clampf(0.18f + impact * 0.010f,
+                                                      0.18f, 0.32f);
+                    float tangent_x, tangent_z, tangent_speed;
+
+                    velocity_x -= (1.0f + restitution) * normal_speed * normal_x;
+                    velocity_z -= (1.0f + restitution) * normal_speed * normal_z;
+                    tangent_speed = velocity_x * normal_x + velocity_z * normal_z;
+                    tangent_x = velocity_x - tangent_speed * normal_x;
+                    tangent_z = velocity_z - tangent_speed * normal_z;
+                    velocity_x -= tangent_x * 0.10f;
+                    velocity_z -= tangent_z * 0.10f;
+
+                    car->speed = velocity_x * forward_x + velocity_z * forward_z;
+                    car->lateral_speed = velocity_x * right_x + velocity_z * right_z;
+                    car->yaw_rate += clampf(
+                        (normal_x * forward_z - normal_z * forward_x) * impact * 0.020f,
+                        -0.28f, 0.28f);
+                    car->pitch_velocity += clampf(impact * 0.012f, 0.0f, 0.24f);
+                    car->roll_velocity += clampf(
+                        (normal_x * forward_z - normal_z * forward_x) * impact * 0.010f,
+                        -0.20f, 0.20f);
+                    car->camera_shake = fmaxf(car->camera_shake,
+                                               clampf(impact * 0.11f, 0.22f, 0.90f));
+                    car->suspension_compression = fmaxf(
+                        car->suspension_compression, clampf(impact * 0.025f, 0.08f, 0.25f));
+                }
+            }
+        }
+    }
+}
+
+static void resolve_player_obb(Player *player, float center_x, float center_z,
+                               float yaw, float half_width, float half_length,
+                               float height)
+{
+    const float c = cosf(yaw), s = sinf(yaw);
+    const float dx = player->x - center_x;
+    const float dz = player->z - center_z;
+    const float local_x = c * dx - s * dz;
+    const float local_z = s * dx + c * dz;
+    const float closest_x = clampf(local_x, -half_width, half_width);
+    const float closest_z = clampf(local_z, -half_length, half_length);
+    float normal_local_x = local_x - closest_x;
+    float normal_local_z = local_z - closest_z;
+    float distance = sqrtf(normal_local_x * normal_local_x +
+                           normal_local_z * normal_local_z);
+    float penetration;
+    float normal_x, normal_z;
+
+    if (player->y >= height || player->y + player->capsule.height <= 0.0f)
+        return;
+
+    if (distance > 0.0001f) {
+        if (distance >= player->capsule.radius)
+            return;
+        penetration = player->capsule.radius - distance;
+        normal_local_x /= distance;
+        normal_local_z /= distance;
+    } else {
+        const float push_x = half_width + player->capsule.radius - fabsf(local_x);
+        const float push_z = half_length + player->capsule.radius - fabsf(local_z);
+        if (push_x < push_z) {
+            normal_local_x = local_x >= 0.0f ? 1.0f : -1.0f;
+            normal_local_z = 0.0f;
+            penetration = push_x;
+        } else {
+            normal_local_x = 0.0f;
+            normal_local_z = local_z >= 0.0f ? 1.0f : -1.0f;
+            penetration = push_z;
+        }
+    }
+
+    normal_x = c * normal_local_x + s * normal_local_z;
+    normal_z = -s * normal_local_x + c * normal_local_z;
+    player->x += normal_x * (penetration + 0.018f);
+    player->z += normal_z * (penetration + 0.018f);
+
+    {
+        const float into_surface = player->vx * normal_x + player->vz * normal_z;
+        if (into_surface < 0.0f) {
+            const float impact = -into_surface;
+            player->vx -= into_surface * normal_x;
+            player->vz -= into_surface * normal_z;
+            player->vx *= 0.94f;
+            player->vz *= 0.94f;
+            if (impact > 2.5f && player->grounded) {
+                player->landing_impact = fmaxf(player->landing_impact,
+                                                clampf(impact * 0.10f, 0.0f, 0.75f));
+                player->landing_timer = fmaxf(player->landing_timer, 0.16f);
+            }
+        }
+    }
+}
+
+static void resolve_player_collisions(const GameState *game, Player *player)
+{
+    int i;
     for (i = 0; i < GAME_BARRIER_COUNT; ++i) {
         const GameBarrier *barrier = &game->barriers[i];
-        const float dx = car->x - barrier->x;
-        const float dz = car->z - barrier->z;
-        const float bc = cosf(barrier->yaw);
-        const float bs = sinf(barrier->yaw);
-        const float local_x = bc * dx - bs * dz;
-        const float local_z = bs * dx + bc * dz;
-        const float extent_x = barrier->half_width + GAME_CAR_HALF_WIDTH;
-        const float extent_z = barrier->half_length + GAME_CAR_HALF_LENGTH;
-        float penetration_x, penetration_z;
-        float normal_x, normal_z;
-        float into_wall;
-
-        if (car->y > barrier->height + 0.85f)
-            continue;
-        if (fabsf(local_x) >= extent_x || fabsf(local_z) >= extent_z)
-            continue;
-
-        penetration_x = extent_x - fabsf(local_x);
-        penetration_z = extent_z - fabsf(local_z);
-        if (penetration_x < penetration_z) {
-            const float sign = local_x >= 0.0f ? 1.0f : -1.0f;
-            normal_x = bc * sign;
-            normal_z = -bs * sign;
-            car->x += normal_x * (penetration_x + 0.035f);
-            car->z += normal_z * (penetration_x + 0.035f);
-        } else {
-            const float sign = local_z >= 0.0f ? 1.0f : -1.0f;
-            normal_x = bs * sign;
-            normal_z = bc * sign;
-            car->x += normal_x * (penetration_z + 0.035f);
-            car->z += normal_z * (penetration_z + 0.035f);
-        }
-
-        into_wall = velocity_x * normal_x + velocity_z * normal_z;
-        if (into_wall < 0.0f) {
-            velocity_x -= 1.42f * into_wall * normal_x;
-            velocity_z -= 1.42f * into_wall * normal_z;
-            velocity_x *= 0.70f;
-            velocity_z *= 0.70f;
-            car->speed = velocity_x * forward_x + velocity_z * forward_z;
-            car->lateral_speed = velocity_x * right_x + velocity_z * right_z;
-            car->yaw_rate += (normal_x * forward_z - normal_z * forward_x) * 0.20f;
-        }
-        car->camera_shake = fmaxf(car->camera_shake, 0.76f);
-        car->suspension_compression = fmaxf(car->suspension_compression, 0.18f);
+        resolve_player_obb(player, barrier->x, barrier->z, barrier->yaw,
+                           barrier->half_width, barrier->half_length,
+                           barrier->height);
+    }
+    if (!game->vehicle.occupied) {
+        const GameVehicle *car = &game->vehicle;
+        resolve_player_obb(player, car->x, car->z, car->yaw,
+                           GAME_CAR_HALF_WIDTH * 0.92f,
+                           GAME_CAR_HALF_LENGTH * 0.88f, car->y + 1.35f);
     }
 }
 
@@ -332,6 +452,8 @@ static void update_vehicle(GameState *game, Player *player,
     engine_acceleration = throttle >= 0.0f ? 13.2f : 8.0f;
     engine_acceleration *= 1.0f - 0.34f *
                            clampf(fabsf(car->speed) / 34.0f, 0.0f, 1.0f);
+    engine_acceleration *= 1.0f - clampf(fabsf(car->lateral_speed) * 0.018f,
+                                         0.0f, 0.18f);
     car->speed += (throttle * engine_acceleration -
                    GAME_GRAVITY * sinf(slope_angle)) * dt;
     drag = 0.13f * car->speed +
@@ -345,22 +467,29 @@ static void update_vehicle(GameState *game, Player *player,
     if (fabsf(car->speed) < 0.025f) car->speed = 0.0f;
 
     /* A steering rack that progressively reduces lock as speed rises. */
-    car->steering = approach(car->steering, steer, 8.5f, dt);
+    car->steering = approach(car->steering, steer, 7.2f, dt);
     speed_ratio = clampf(fabsf(car->speed) / 32.0f, 0.0f, 1.0f);
-    front_steer = car->steering * 0.56f * (1.0f - 0.58f * speed_ratio);
+    front_steer = car->steering * 0.60f * (1.0f - 0.62f * speed_ratio);
     target_yaw_rate = (car->speed / GAME_WHEELBASE) * tanf(front_steer);
-    if (handbrake) target_yaw_rate *= 1.18f;
+    /* Progressive understeer keeps the car controllable at high speed. */
+    target_yaw_rate *= 1.0f - 0.22f * speed_ratio * speed_ratio;
+    if (handbrake) target_yaw_rate *= 1.20f;
     car->yaw_rate = approach(car->yaw_rate,
-                             clampf(target_yaw_rate, -1.20f, 1.20f),
-                             handbrake ? 4.0f : 7.5f, dt);
+                             clampf(target_yaw_rate, -1.15f, 1.15f),
+                             handbrake ? 3.8f : (5.0f + 2.0f * (1.0f - speed_ratio)), dt);
     car->yaw += car->yaw_rate * dt;
 
-    /* Tire lateral force fades during a handbrake slide; braking adds grip. */
-    grip = handbrake ? 1.15f : (braking ? 11.5f : 7.2f);
+    /* A compact tire-force approximation limits lateral demand by tyre grip. */
+    grip = handbrake ? 2.0f : (braking ? 10.5f : 7.4f);
     lateral_acceleration = -grip * car->lateral_speed -
-                           car->speed * car->yaw_rate * 0.72f;
+                           car->speed * car->yaw_rate;
+    {
+        const float friction_limit = GAME_GRAVITY * (handbrake ? 0.58f : 0.98f);
+        lateral_acceleration = clampf(lateral_acceleration,
+                                      -friction_limit, friction_limit);
+    }
     car->lateral_speed += lateral_acceleration * dt;
-    car->lateral_speed = clampf(car->lateral_speed, -10.0f, 10.0f);
+    car->lateral_speed = clampf(car->lateral_speed, -8.5f, 8.5f);
 
     {
         const float fx = sinf(car->yaw);
@@ -554,20 +683,129 @@ static void update_vehicle_transition(GameState *game, Player *player,
     }
 }
 
-static void update_shooting(GameState *game, Player *player,
-                            const SceCtrlData *pad, float dt)
+static int ray_slab(float origin, float direction, float minimum,
+                    float maximum, float *near_t, float *far_t)
 {
+    float a, b;
+    if (fabsf(direction) < 0.000001f)
+        return origin >= minimum && origin <= maximum;
+    a = (minimum - origin) / direction;
+    b = (maximum - origin) / direction;
+    if (a > b) {
+        const float swap = a;
+        a = b;
+        b = swap;
+    }
+    if (a > *near_t) *near_t = a;
+    if (b < *far_t) *far_t = b;
+    return *near_t <= *far_t;
+}
+
+static int ray_barrier_distance(const GameBarrier *barrier,
+                                float ox, float oy, float oz,
+                                float dx, float dy, float dz,
+                                float maximum_distance, float *hit_distance)
+{
+    const float c = cosf(barrier->yaw), s = sinf(barrier->yaw);
+    const float rx = ox - barrier->x, rz = oz - barrier->z;
+    const float local_ox = c * rx - s * rz;
+    const float local_oz = s * rx + c * rz;
+    const float local_dx = c * dx - s * dz;
+    const float local_dz = s * dx + c * dz;
+    float near_t = 0.0f, far_t = maximum_distance;
+
+    if (!ray_slab(local_ox, local_dx, -barrier->half_width,
+                  barrier->half_width, &near_t, &far_t) ||
+        !ray_slab(local_oz, local_dz, -barrier->half_length,
+                  barrier->half_length, &near_t, &far_t) ||
+        !ray_slab(oy, dy, 0.0f, barrier->height, &near_t, &far_t) ||
+        far_t < 0.0f || near_t > maximum_distance)
+        return 0;
+    *hit_distance = near_t >= 0.0f ? near_t : far_t;
+    return *hit_distance <= maximum_distance;
+}
+
+static void update_shooting(GameState *game, Player *player,
+                            GameCamera *camera, const SceCtrlData *pad, float dt)
+{
+    const float maximum_distance = 55.0f;
+    float direction_x, direction_y, direction_z;
+    float origin_x, origin_y, origin_z;
+    float closest = maximum_distance;
+    float end_x, end_y, end_z;
+    int hit_something = 0;
+    int i;
+
     game->fire_cooldown = fmaxf(0.0f, game->fire_cooldown - dt);
     game->muzzle_flash_time = fmaxf(0.0f, game->muzzle_flash_time - dt);
     player->weapon_recoil = approach(player->weapon_recoil, 0.0f, 13.0f, dt);
-
     if (!game->aiming || !(pad->Buttons & PSP_CTRL_RTRIGGER) ||
         game->fire_cooldown > 0.0f)
         return;
 
-    game->fire_cooldown = 0.115f;
+    direction_x = sinf(camera->yaw) * cosf(camera->pitch);
+    direction_y = sinf(camera->pitch);
+    direction_z = cosf(camera->yaw) * cosf(camera->pitch);
+    {
+        const float spread = 0.0025f + player->weapon_recoil * 0.0045f;
+        const float phase = (float)game->shot_count * 2.39996323f;
+        direction_x += cosf(phase) * spread;
+        direction_y += sinf(phase) * spread;
+        direction_z += sinf(phase * 0.73f) * spread;
+        {
+            const float length = sqrtf(direction_x * direction_x +
+                                       direction_y * direction_y +
+                                       direction_z * direction_z);
+            if (length > 0.0001f) {
+                direction_x /= length;
+                direction_y /= length;
+                direction_z /= length;
+            }
+        }
+    }
+
+    origin_x = player->x + cosf(camera->yaw) * 0.22f + direction_x * 0.52f;
+    origin_y = player->y + 1.24f;
+    origin_z = player->z - sinf(camera->yaw) * 0.22f + direction_z * 0.52f;
+    for (i = 0; i < GAME_BARRIER_COUNT; ++i) {
+        float hit_distance;
+        if (ray_barrier_distance(&game->barriers[i], origin_x, origin_y, origin_z,
+                                 direction_x, direction_y, direction_z,
+                                 closest, &hit_distance)) {
+            closest = hit_distance;
+            hit_something = 1;
+        }
+    }
+    if (direction_y < -0.0001f) {
+        const float ground_distance = -origin_y / direction_y;
+        if (ground_distance >= 0.0f && ground_distance < closest) {
+            closest = ground_distance;
+            hit_something = 1;
+        }
+    }
+
+    end_x = origin_x + direction_x * closest;
+    end_y = origin_y + direction_y * closest;
+    end_z = origin_z + direction_z * closest;
+    game->tracer_start_x = origin_x;
+    game->tracer_start_y = origin_y;
+    game->tracer_start_z = origin_z;
+    game->tracer_end_x = end_x;
+    game->tracer_end_y = end_y;
+    game->tracer_end_z = end_z;
+    game->bullet_tracer_time = 0.060f;
+    if (hit_something) {
+        game->impact_x = end_x;
+        game->impact_y = end_y;
+        game->impact_z = end_z;
+        game->impact_time = 0.18f;
+    } else {
+        game->impact_time = 0.0f;
+    }
+    game->fire_cooldown = 0.10f;
     game->muzzle_flash_time = 0.060f;
     player->weapon_recoil = 1.0f;
+    ++game->shot_count;
     game_audio_play_gun();
 }
 
@@ -579,6 +817,8 @@ void gameplay_update(GameState *game, Player *player, GameCamera *camera,
 
     if (dt < 0.0f) dt = 0.0f;
     if (dt > 0.05f) dt = 0.05f;
+    game->bullet_tracer_time = fmaxf(0.0f, game->bullet_tracer_time - dt);
+    game->impact_time = fmaxf(0.0f, game->impact_time - dt);
 
     if (game->transition_state != 0) {
         update_vehicle_transition(game, player, camera, dt);
@@ -616,10 +856,12 @@ void gameplay_update(GameState *game, Player *player, GameCamera *camera,
         } else {
             game->step_timer = 0.08f;
         }
-        update_shooting(game, player, pad, dt);
+        update_shooting(game, player, camera, pad, dt);
     }
 
-    if (!game->vehicle.occupied && game->transition_state == 0)
+    if (!game->vehicle.occupied && game->transition_state == 0) {
+        resolve_player_collisions(game, player);
         player->vehicle_enter_blend = 0.0f;
+    }
     game->previous_buttons = pad->Buttons;
 }

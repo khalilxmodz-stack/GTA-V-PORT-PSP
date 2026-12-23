@@ -24,6 +24,9 @@ There is no open-world city in the current scene, and NPCs are not part of the r
 - A procedural two-handed aiming pose.
 - A closer left-shoulder aiming camera with a tighter field of view.
 - Basic weapon firing presentation with recoil and muzzle flash.
+- Hitscan firing with deterministic spread, barrier ray tests, visible bullet tracers, and short impact sparks.
+- Capsule collision against the test barriers and the parked vehicle.
+- Impact-based landing recovery that absorbs some momentum on hard landings and drives a stronger procedural crouch/flinch pose.
 - A timed enter/exit vehicle transition with a character reach/crouch pose.
 
 ### Vehicle
@@ -35,7 +38,7 @@ There is no open-world city in the current scene, and NPCs are not part of the r
 - Acceleration, braking, reverse, and handbrake input.
 - Basic traction, lateral grip, and controlled sliding.
 - Simple ramps, jumps, gravity, and landing response.
-- Approximate collision response against the test barriers.
+- OBB/SAT vehicle collision against barriers, with positional correction, rebound, and impact response.
 - A chase camera with basic impact and landing shake.
 
 ### PSP rendering
@@ -48,15 +51,15 @@ These are prototype implementations. They are not intended to match the quality,
 
 ## Vehicle model size and PSP limitations
 
-The Albany source model contains **97,690 triangles** in the active scene:
+The Albany source model contains **97,690 triangles** before conversion. The build applies a dedicated wheel-only budget while preserving the body mesh detail:
 
-| Part | Triangles |
-|---|---:|
-| Vehicle body | 14,654 |
-| Each of the four wheel groups | 20,759 |
-| **Total vehicle** | **97,690** |
+| Part | Source triangles | Built triangles |
+|---|---:|---:|
+| Vehicle body | 14,654 | 14,654 |
+| Four wheel groups combined | 83,036 | **At most 10,000** |
+| **Total vehicle** | **97,690** | **At most 24,654** |
 
-The original active vehicle geometry is retained by the asset conversion step. This preserves the source model detail, but it is also a major performance cost for PSP-class hardware. Distance checks reduce some rendering work, but they are not a full Level of Detail system or a guarantee of a stable frame rate.
+The 10,000-triangle limit applies to all four animated wheel groups together, not to each wheel individually. The converter distributes the budget across wheel material batches and keeps all four wheel pivots separate for steering, spin, and suspension. This reduces wheel geometry by at least 87% while retaining the original vehicle body geometry. Distance checks still cull wheel detail at longer ranges; they are not a complete Level of Detail system or a guarantee of a stable frame rate.
 
 Other generated model budgets:
 
@@ -75,7 +78,7 @@ The following are outside the scope of this experiment:
 - No GTA V Euphoria physics, full vehicle simulation, soft-body deformation, or production ragdoll system.
 - No open-world Los Santos map, traffic system, missions, story, or pedestrian/NPC population.
 - No complete combat, police, wanted-level, or multiplayer systems.
-- No advanced vehicle damage, tyre deformation, or realistic drivetrain simulation.
+- No advanced vehicle damage, tyre deformation, or realistic drivetrain simulation. Character falls remain procedural rather than a full skeletal rigid-body ragdoll.
 - No guarantee of full speed or feature parity with GTA V.
 
 The vehicle handling, suspension, collision, and character animation are custom simplified approximations written for this prototype. They should not be described as the actual GTA V physics or animation systems.

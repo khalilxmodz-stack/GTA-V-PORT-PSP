@@ -60,6 +60,12 @@ typedef struct GameState {
     int transition_state;
     int aiming;
     unsigned int previous_buttons;
+    float bullet_tracer_time;
+    float tracer_start_x, tracer_start_y, tracer_start_z;
+    float tracer_end_x, tracer_end_y, tracer_end_z;
+    float impact_time;
+    float impact_x, impact_y, impact_z;
+    unsigned int shot_count;
 } GameState;
 
 void gameplay_init(GameState *game);

@@ -375,7 +375,8 @@ def emit_mesh_collection(lines, prefix, label, meshes, texture_count):
 
 
 def convert(input_path, output_path, maximum_texture, target_triangle_ratio,
-            target_triangles, prefix, separate_wheels=False):
+            target_triangles, prefix, separate_wheels=False,
+            wheel_triangle_budget=0):
     document, binary = read_glb(input_path)
     world_matrices = build_world_matrices(document)
     nodes = document.get("nodes", [])
@@ -497,6 +498,31 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio,
 
     body_meshes = merge_meshes_by_texture(body_parts)
     merged_wheels = [merge_meshes_by_texture(parts) for parts in wheel_parts]
+
+    # Keep a dedicated combined triangle cap for the four animated wheel groups.
+    # The vehicle body is excluded so wheel optimization does not consume body detail.
+    if separate_wheels and wheel_triangle_budget > 0:
+        wheel_sizes = [len(collection) for collection in merged_wheels]
+        flat_wheels = [mesh for collection in merged_wheels for mesh in collection]
+        wheel_before = sum(len(vertices) // 3 for vertices, _ in flat_wheels)
+        reduced_wheels = enforce_triangle_budget(flat_wheels, wheel_triangle_budget)
+        cursor = 0
+        rebuilt_wheels = []
+        for collection_size in wheel_sizes:
+            rebuilt_wheels.append(reduced_wheels[cursor:cursor + collection_size])
+            cursor += collection_size
+        if cursor != len(reduced_wheels):
+            raise ValueError("Unable to split the wheel triangle budget across four wheels")
+        merged_wheels = rebuilt_wheels
+        wheel_after = sum(len(vertices) // 3
+                          for collection in merged_wheels
+                          for vertices, _ in collection)
+        if wheel_after > wheel_triangle_budget:
+            raise ValueError("Wheel triangle budget exceeded: %d > %d" %
+                             (wheel_after, wheel_triangle_budget))
+        print("Wheel-only triangle budget: %d -> %d / %d" %
+              (wheel_before, wheel_after, wheel_triangle_budget))
+
     collections = [body_meshes] + merged_wheels if separate_wheels else [body_meshes]
     triangle_total = sum(len(vertices) // 3
                          for collection in collections
@@ -519,7 +545,7 @@ def convert(input_path, output_path, maximum_texture, target_triangle_ratio,
         body_meshes = collections[0]
         merged_wheels = collections[1:]
     else:
-        print("Global triangle budget: %d / %d (source geometry preserved)" %
+        print("Global triangle budget: %d / %d (global cap not reached)" %
               (triangle_total, target_triangles))
 
     min_x = min(point[0] for point in all_positions)
@@ -601,6 +627,8 @@ def main():
                         help="Maximum total triangles in the generated model")
     parser.add_argument("--separate-wheels", action="store_true",
                         help="Separate four nodes named wheel into independent meshes")
+    parser.add_argument("--wheel-triangle-budget", type=int, default=0,
+                        help="Maximum combined triangles across the four wheel groups")
     parser.add_argument("--prefix", default="gta",
                         help="C symbol prefix for this generated model")
     args = parser.parse_args()
@@ -612,9 +640,13 @@ def main():
         raise SystemExit("--triangle-ratio must be between 0.05 and 1.0")
     if args.target_triangles < 500:
         raise SystemExit("--target-triangles must be at least 500")
+    if args.wheel_triangle_budget < 0:
+        raise SystemExit("--wheel-triangle-budget cannot be negative")
+    if args.wheel_triangle_budget and not args.separate_wheels:
+        raise SystemExit("--wheel-triangle-budget requires --separate-wheels")
     convert(args.input, args.output, args.max_texture,
             args.triangle_ratio, args.target_triangles, args.prefix,
-            args.separate_wheels)
+            args.separate_wheels, args.wheel_triangle_budget)
 
 if __name__ == "__main__":
     main()

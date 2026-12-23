@@ -34,6 +34,7 @@ typedef struct {
     float jump_buffer_time;
     float coyote_time;
     float landing_timer;
+    float landing_impact;
     float air_time;
     unsigned int previous_buttons;
     int grounded;
