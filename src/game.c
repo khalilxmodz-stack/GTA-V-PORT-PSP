@@ -273,10 +273,12 @@ static void resolve_player_obb(Player *player, float center_x, float center_z,
             player->vz -= into_surface * normal_z;
             player->vx *= 0.94f;
             player->vz *= 0.94f;
-            if (impact > 2.5f && player->grounded) {
+            if (impact > 1.8f && player->grounded) {
                 player->landing_impact = fmaxf(player->landing_impact,
                                                 clampf(impact * 0.10f, 0.0f, 0.75f));
                 player->landing_timer = fmaxf(player->landing_timer, 0.16f);
+                player_apply_hit(player, normal_x, normal_z,
+                                 clampf(impact * 0.72f, 0.0f, 9.5f), 0.0f);
             }
         }
     }
@@ -864,4 +866,12 @@ void gameplay_update(GameState *game, Player *player, GameCamera *camera,
         player->vehicle_enter_blend = 0.0f;
     }
     game->previous_buttons = pad->Buttons;
+}
+
+void gameplay_player_hit(GameState *game, Player *player,
+                         float direction_x, float direction_z,
+                         float damage, float impulse)
+{
+    (void)game;
+    player_apply_hit(player, direction_x, direction_z, impulse, damage);
 }

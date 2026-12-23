@@ -1,6 +1,6 @@
 # GTA V-Inspired PSP Driving Prototype
 
-> **Project status: Experimental prototype — development has ended.**
+> **Project status: Active PSP homebrew prototype.**
 >
 > This repository contains a small technical experiment made for PSP homebrew and PPSSPP. It is **not a complete game and not an official GTA V port**. The project was intentionally kept limited because of the hardware and technical constraints of the PSP.
 
@@ -26,7 +26,10 @@ There is no open-world city in the current scene, and NPCs are not part of the r
 - Basic weapon firing presentation with recoil and muzzle flash.
 - Hitscan firing with deterministic spread, barrier ray tests, visible bullet tracers, and short impact sparks.
 - Capsule collision against the test barriers and the parked vehicle.
-- Impact-based landing recovery that absorbs some momentum on hard landings and drives a stronger procedural crouch/flinch pose.
+- Impact-based landing recovery, momentum absorption, and strong-impact knockdown.
+- A lightweight procedural ragdoll-style pose with fall, stagger, limb response, and automatic get-up.
+- Hit reactions for collision impacts, plus a `gameplay_player_hit()` API for future projectile damage.
+- Improved walk/run/sprint cadence, foot lift, jump tuck, landing compression, weapon sway, and recoil response.
 - A timed enter/exit vehicle transition with a character reach/crouch pose.
 
 ### Vehicle
@@ -44,7 +47,8 @@ There is no open-world city in the current scene, and NPCs are not part of the r
 ### PSP rendering
 
 - Geometry is converted into C headers for the PSP build.
-- Meshes are grouped into batches to reduce draw calls.
+- Trevor animation output uses one aligned vertex allocation grouped by material, reducing heap fragmentation and allowing one submission per compatible material batch.
+- All three static ramps are submitted in one draw call; all three collision barriers are submitted in one draw call.
 - Vehicle wheel detail and the vehicle itself use basic distance-based visibility checks.
 
 These are prototype implementations. They are not intended to match the quality, accuracy, or complexity of the corresponding GTA V systems.
@@ -78,10 +82,11 @@ The following are outside the scope of this experiment:
 - No GTA V Euphoria physics, full vehicle simulation, soft-body deformation, or production ragdoll system.
 - No open-world Los Santos map, traffic system, missions, story, or pedestrian/NPC population.
 - No complete combat, police, wanted-level, or multiplayer systems.
-- No advanced vehicle damage, tyre deformation, or realistic drivetrain simulation. Character falls remain procedural rather than a full skeletal rigid-body ragdoll.
+- No advanced vehicle damage, tyre deformation, or realistic drivetrain simulation.
+- Character falls are PSP-friendly procedural ragdoll approximations, not a true skeletal rigid-body solver or GTA V Euphoria. The test scene has no enemy/NPC shooter; future projectile code can call `gameplay_player_hit()` to apply health loss and a hit reaction.
 - No guarantee of full speed or feature parity with GTA V.
 
-The vehicle handling, suspension, collision, and character animation are custom simplified approximations written for this prototype. They should not be described as the actual GTA V physics or animation systems.
+The vehicle handling, suspension, collision, character fall, and animation are custom PSP-focused approximations. Static ramps and barriers are batched into two GPU submissions, while character animation uses a single aligned vertex allocation instead of many small allocations. These changes reduce submission overhead and heap fragmentation; they do not guarantee a specific frame rate without PPSSPP/PSP testing.
 
 ## Controls
 

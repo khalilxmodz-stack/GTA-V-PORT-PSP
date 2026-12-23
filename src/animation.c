@@ -56,6 +56,10 @@ void animation_deform_vertices(const GtaVertex *source,
     const float aim = player->aiming ? 1.0f : 0.0f;
     const float vehicle_enter = clampf(player->vehicle_enter_blend, 0.0f, 1.0f);
     const float recoil = clampf(player->weapon_recoil, 0.0f, 1.0f);
+    const float ragdoll = clampf(player->ragdoll_blend, 0.0f, 1.0f);
+    const float hit = clampf(player->hit_reaction_strength, 0.0f, 1.0f);
+    const float hit_flash = player->hit_reaction_timer > 0.0f ?
+                            clampf(player->hit_reaction_timer / 0.42f, 0.0f, 1.0f) : 0.0f;
     const float stride_amplitude = 0.20f * gait * (1.0f - run) * (1.0f - sprint) +
                                    0.37f * gait * run * (1.0f - sprint) +
                                    0.55f * gait * sprint;
@@ -84,19 +88,28 @@ void animation_deform_vertices(const GtaVertex *source,
         const float elbow_flex = fmaxf(0.0f, cycle) *
                                  (0.12f + 0.13f * run + 0.22f * sprint) * gait;
 
-        leg[side_index] = make_rotation(cycle * stride_amplitude, 0.94f, 0.0f);
-        knee[side_index] = make_rotation(knee_flex, 0.49f, 0.0f);
+        leg[side_index] = make_rotation(
+            cycle * stride_amplitude +
+            (side_index == 0 ? -0.32f : 0.32f) * ragdoll +
+            (side_index == 0 ? 1.0f : -1.0f) * hit * hit_flash * 0.10f,
+            0.94f, 0.0f);
+        knee[side_index] = make_rotation(knee_flex +
+            (0.42f + 0.10f * sinf(player->animation_time * 9.0f + side_phase)) * ragdoll,
+            0.49f, 0.0f);
         ankle[side_index] = make_rotation(-cycle * 0.10f * gait, 0.13f, 0.0f);
         arm[side_index] = make_rotation(
             -cycle * arm_amplitude * (1.0f - aim) +
             (side_index == 0 ? 0.70f : 0.78f) * aim +
             (side_index == 0 ? 0.36f : 0.18f) * vehicle_enter +
             (side_index == 0 ? -1.0f : 1.0f) * player->landing_impact * land * 0.22f +
+            (side_index == 0 ? -0.72f : 0.72f) * ragdoll +
+            (side_index == 0 ? -1.0f : 1.0f) * hit * hit_flash * 0.34f +
             0.11f * recoil,
             1.43f, 0.0f);
         elbow[side_index] = make_rotation(
             elbow_flex * (1.0f - aim) - 0.48f * aim -
-            0.18f * vehicle_enter + 0.10f * recoil,
+            0.18f * vehicle_enter + 0.10f * recoil +
+            0.38f * ragdoll + 0.22f * hit * hit_flash,
             1.19f, 0.0f);
         wrist[side_index] = make_rotation(
             -cycle * (0.055f + 0.055f * run + 0.075f * sprint) * gait * (1.0f - aim) +
@@ -108,13 +121,18 @@ void animation_deform_vertices(const GtaVertex *source,
         jump_arm[side_index] = make_rotation((side_index == 0 ? -1.0f : 1.0f) *
                                              (0.10f + 0.08f * air), 1.43f, 0.0f);
     }
-    head = make_rotation(-sinf(phase) * 0.025f * gait - 0.04f * land,
+    head = make_rotation(-sinf(phase) * 0.025f * gait - 0.04f * land +
+                         hit * hit_flash * 0.16f +
+                         ragdoll * sinf(player->animation_time * 7.0f) * 0.10f,
                          1.57f, 0.0f);
     torso_lean_rotation = make_rotation(
         gait * (0.025f + 0.045f * run + 0.075f * sprint) + 0.018f * aim +
         air * (player->vy > 0.0f ? 0.035f : -0.025f) +
         0.055f * aim + 0.085f * vehicle_enter +
-        player->landing_impact * land * 0.045f + 0.025f * recoil,
+        player->landing_impact * land * 0.045f + 0.025f * recoil +
+        player->move_lean + player->turn_lean +
+        (player->hit_direction_z * 0.10f - player->hit_direction_x * 0.06f) *
+            hit * hit_flash,
         0.98f, 0.0f);
 
     for (i = 0; i < vertex_count; ++i) {

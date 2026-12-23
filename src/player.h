@@ -10,7 +10,10 @@ typedef enum {
     PLAYER_STATE_SPRINT,
     PLAYER_STATE_JUMP_RISE,
     PLAYER_STATE_JUMP_FALL,
-    PLAYER_STATE_LAND
+    PLAYER_STATE_LAND,
+    PLAYER_STATE_STAGGER,
+    PLAYER_STATE_FALLEN,
+    PLAYER_STATE_GET_UP
 } PlayerMotionState;
 
 typedef struct {
@@ -36,6 +39,19 @@ typedef struct {
     float landing_timer;
     float landing_impact;
     float air_time;
+    float fall_timer;
+    float getup_timer;
+    float ragdoll_blend;
+    float body_pitch;
+    float body_roll;
+    float hit_reaction_timer;
+    float hit_reaction_strength;
+    float hit_direction_x;
+    float hit_direction_z;
+    float move_lean;
+    float turn_lean;
+    float weapon_sway;
+    float health;
     unsigned int previous_buttons;
     int grounded;
     int aiming;
@@ -61,6 +77,9 @@ typedef struct {
 
 void player_init(Player *player);
 void camera_init(GameCamera *camera);
+/* Damage/impact entry point for collisions and future enemy projectile hits. */
+void player_apply_hit(Player *player, float direction_x, float direction_z,
+                      float impulse, float damage);
 void player_update(Player *player, GameCamera *camera,
                    const SceCtrlData *pad, float dt);
 

@@ -22,7 +22,18 @@
 #define BUFFER_WIDTH 512
 
 static unsigned int __attribute__((aligned(16))) display_list[262144];
-static GtaVertex *animated_mesh_vertices[TREVOR_MESH_COUNT];
+typedef struct {
+    const GtaTexture *texture;
+    GtaVertex *vertices;
+    unsigned int vertex_count;
+} TrevorDrawBatch;
+
+static TrevorDrawBatch trevor_batches[TREVOR_MESH_COUNT];
+static unsigned int trevor_batch_count;
+static unsigned int trevor_mesh_batch[TREVOR_MESH_COUNT];
+static unsigned int trevor_mesh_offset[TREVOR_MESH_COUNT];
+static GtaVertex *animated_vertex_storage;
+static unsigned int animated_vertex_count;
 static float last_animation_time = -1.0f;
 
 static float render_clampf(float value, float low, float high)
@@ -45,6 +56,8 @@ typedef struct {
 static ShadowVertex shadow_vertices[14] __attribute__((aligned(16)));
 static FlatVertex flat_ground_vertices[6] __attribute__((aligned(16)));
 static OverlayVertex overlay_vertices[512] __attribute__((aligned(16)));
+static FlatVertex ramp_batch_vertices[GAME_RAMP_COUNT * 18] __attribute__((aligned(16)));
+static FlatVertex barrier_batch_vertices[GAME_BARRIER_COUNT * 36] __attribute__((aligned(16)));
 
 
 static void build_render_geometry(void)
@@ -115,40 +128,35 @@ static void draw_flat_ground(const Player *player)
     sceGuEnable(GU_DEPTH_TEST);
 }
 
-static void draw_single_ramp(const GameRamp *ramp)
+static void draw_ramps(const GameState *game)
 {
-    const float half = ramp->width * 0.5f;
-    const float length = ramp->length;
-    const float height = ramp->height;
-    const unsigned int top = GU_COLOR(0.34f, 0.39f, 0.48f, 1.0f);
-    const unsigned int side = GU_COLOR(0.12f, 0.17f, 0.28f, 1.0f);
-    const unsigned int edge = GU_COLOR(0.78f, 0.82f, 0.90f, 1.0f);
-    FlatVertex v[18] __attribute__((aligned(16)));
-    ScePspFVector3 translation = {ramp->x, 0.0f, ramp->z};
+    static const float local_positions[18][3] = {
+        {-0.5f,0.0f,0.0f},{-0.5f,1.0f,1.0f},{0.5f,1.0f,1.0f},
+        {-0.5f,0.0f,0.0f},{0.5f,1.0f,1.0f},{0.5f,0.0f,1.0f},
+        {-0.5f,0.0f,0.0f},{-0.5f,0.0f,1.0f},{-0.5f,1.0f,1.0f},
+        {0.5f,0.0f,0.0f},{0.5f,1.0f,1.0f},{0.5f,0.0f,1.0f},
+        {-0.5f,1.0f,1.0f},{-0.5f,0.0f,1.0f},{0.5f,0.0f,1.0f},
+        {-0.5f,1.0f,1.0f},{0.5f,0.0f,1.0f},{0.5f,1.0f,1.0f}
+    };
+    const unsigned int top = GU_COLOR(0.34f,0.39f,0.48f,1.0f);
+    const unsigned int side = GU_COLOR(0.12f,0.17f,0.28f,1.0f);
+    const unsigned int edge = GU_COLOR(0.78f,0.82f,0.90f,1.0f);
+    unsigned int ri, vi, count = 0;
 
-    /* Sloped upper face: rear edge at ground level, raised front edge. */
-    v[0] = (FlatVertex){top, -half, 0.0f, 0.0f};
-    v[1] = (FlatVertex){top, -half, height, length};
-    v[2] = (FlatVertex){top,  half, height, length};
-    v[3] = (FlatVertex){top, -half, 0.0f, 0.0f};
-    v[4] = (FlatVertex){top,  half, height, length};
-    v[5] = (FlatVertex){top,  half, 0.0f, 0.0f};
-
-    /* Dark side faces and a bright vertical end face make ramp size readable. */
-    v[6]  = (FlatVertex){side, -half, 0.0f, 0.0f};
-    v[7]  = (FlatVertex){side, -half, 0.0f, length};
-    v[8]  = (FlatVertex){side, -half, height, length};
-    v[9]  = (FlatVertex){side,  half, 0.0f, 0.0f};
-    v[10] = (FlatVertex){side,  half, height, length};
-    v[11] = (FlatVertex){side,  half, 0.0f, length};
-    v[12] = (FlatVertex){edge, -half, height, length};
-    v[13] = (FlatVertex){edge, -half, 0.0f, length};
-    v[14] = (FlatVertex){edge,  half, 0.0f, length};
-    v[15] = (FlatVertex){edge, -half, height, length};
-    v[16] = (FlatVertex){edge,  half, 0.0f, length};
-    v[17] = (FlatVertex){edge,  half, height, length};
-
-    sceKernelDcacheWritebackRange(v, sizeof(v));
+    for (ri = 0; ri < GAME_RAMP_COUNT; ++ri) {
+        const GameRamp *ramp = &game->ramps[ri];
+        const float c = cosf(ramp->yaw), s = sinf(ramp->yaw);
+        for (vi = 0; vi < 18; ++vi) {
+            const float lx = local_positions[vi][0] * ramp->width;
+            const float ly = local_positions[vi][1] * ramp->height;
+            const float lz = local_positions[vi][2] * ramp->length;
+            const unsigned int color = vi < 6 ? top : (vi < 12 ? side : edge);
+            ramp_batch_vertices[count++] = (FlatVertex){
+                color,ramp->x+c*lx+s*lz,ly,ramp->z-s*lx+c*lz
+            };
+        }
+    }
+    sceKernelDcacheWritebackRange(ramp_batch_vertices,sizeof(ramp_batch_vertices));
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
     sceGuDisable(GU_BLEND);
@@ -157,29 +165,19 @@ static void draw_single_ramp(const GameRamp *ramp)
     sceGumMatrixMode(GU_MODEL);
     sceGumPushMatrix();
     sceGumLoadIdentity();
-    sceGumTranslate(&translation);
-    sceGumRotateY(ramp->yaw);
-    sceGumDrawArray(GU_TRIANGLES,
-                    GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-                    18, 0, v);
+    sceGuDrawArray(GU_TRIANGLES,
+                   GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_3D,
+                   count,0,ramp_batch_vertices);
     sceGumPopMatrix();
 }
-
-static void draw_ramps(const GameState *game)
-{
-    unsigned int i;
-    for (i = 0; i < GAME_RAMP_COUNT; ++i)
-        draw_single_ramp(&game->ramps[i]);
-}
-
-static void draw_single_barrier(const GameBarrier *barrier)
+static void draw_barriers(const GameState *game)
 {
     static const unsigned char face_indices[6][6] = {
         {4,5,6,4,6,7}, {0,3,2,0,2,1},
         {0,4,7,0,7,3}, {1,2,6,1,6,5},
         {3,7,6,3,6,2}, {0,1,5,0,5,4}
     };
-    const unsigned int face_colors[6] = {
+    static const unsigned int face_colors[6] = {
         GU_COLOR(0.38f,0.43f,0.51f,1.0f),
         GU_COLOR(0.19f,0.23f,0.29f,1.0f),
         GU_COLOR(0.24f,0.29f,0.36f,1.0f),
@@ -187,25 +185,31 @@ static void draw_single_barrier(const GameBarrier *barrier)
         GU_COLOR(0.58f,0.63f,0.70f,1.0f),
         GU_COLOR(0.14f,0.17f,0.22f,1.0f)
     };
-    const float x = barrier->half_width;
-    const float z = barrier->half_length;
-    const float h = barrier->height;
-    const float corners[8][3] = {
-        {-x,0.0f,-z}, {x,0.0f,-z}, {x,h,-z}, {-x,h,-z},
-        {-x,0.0f,z}, {x,0.0f,z}, {x,h,z}, {-x,h,z}
-    };
-    FlatVertex vertices[36] __attribute__((aligned(16)));
-    ScePspFVector3 translation = {barrier->x,0.0f,barrier->z};
-    unsigned int face, corner, out = 0;
+    unsigned int bi, face, corner, out = 0;
 
-    for (face = 0; face < 6; ++face) {
-        for (corner = 0; corner < 6; ++corner) {
-            const unsigned int index = face_indices[face][corner];
-            vertices[out++] = (FlatVertex){face_colors[face],
-                corners[index][0], corners[index][1], corners[index][2]};
+    for (bi = 0; bi < GAME_BARRIER_COUNT; ++bi) {
+        const GameBarrier *barrier = &game->barriers[bi];
+        const float x = barrier->half_width, z = barrier->half_length;
+        const float h = barrier->height;
+        const float c = cosf(barrier->yaw), s = sinf(barrier->yaw);
+        const float corners[8][3] = {
+            {-x,0.0f,-z},{x,0.0f,-z},{x,h,-z},{-x,h,-z},
+            {-x,0.0f,z},{x,0.0f,z},{x,h,z},{-x,h,z}
+        };
+        for (face = 0; face < 6; ++face) {
+            for (corner = 0; corner < 6; ++corner) {
+                const unsigned int index = face_indices[face][corner];
+                const float lx = corners[index][0], lz = corners[index][2];
+                barrier_batch_vertices[out++] = (FlatVertex){
+                    face_colors[face],
+                    barrier->x+c*lx+s*lz,
+                    corners[index][1],
+                    barrier->z-s*lx+c*lz
+                };
+            }
         }
     }
-    sceKernelDcacheWritebackRange(vertices,sizeof(vertices));
+    sceKernelDcacheWritebackRange(barrier_batch_vertices,sizeof(barrier_batch_vertices));
     sceGuDisable(GU_TEXTURE_2D);
     sceGuDisable(GU_LIGHTING);
     sceGuDisable(GU_BLEND);
@@ -213,21 +217,11 @@ static void draw_single_barrier(const GameBarrier *barrier)
     sceGumMatrixMode(GU_MODEL);
     sceGumPushMatrix();
     sceGumLoadIdentity();
-    sceGumTranslate(&translation);
-    sceGumRotateY(barrier->yaw);
-    sceGumDrawArray(GU_TRIANGLES,
-                    GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_3D,
-                    36,0,vertices);
+    sceGuDrawArray(GU_TRIANGLES,
+                   GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_3D,
+                   out,0,barrier_batch_vertices);
     sceGumPopMatrix();
 }
-
-static void draw_barriers(const GameState *game)
-{
-    unsigned int i;
-    for (i = 0; i < GAME_BARRIER_COUNT; ++i)
-        draw_single_barrier(&game->barriers[i]);
-}
-
 static void draw_contact_shadow(const Player *player)
 {
     ScePspFVector3 translation = {player->x, 0.0f, player->z};
@@ -259,15 +253,39 @@ static void draw_contact_shadow(const Player *player)
 
 static void allocate_animation_buffers(void)
 {
-    unsigned int i;
-    memset(animated_mesh_vertices,0,sizeof(animated_mesh_vertices));
+    unsigned int i, batch, cursor = 0;
+    memset(trevor_batches,0,sizeof(trevor_batches));
+    memset(trevor_mesh_batch,0,sizeof(trevor_mesh_batch));
+    memset(trevor_mesh_offset,0,sizeof(trevor_mesh_offset));
+    trevor_batch_count = 0;
+    animated_vertex_count = 0;
+    animated_vertex_storage = 0;
 
+    /* One aligned allocation; compatible mesh outputs are adjacent by texture. */
     for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
-        const size_t bytes = sizeof(GtaVertex) * trevor_meshes[i].vertex_count;
-        animated_mesh_vertices[i] = (GtaVertex *)memalign(16,bytes);
-        if (animated_mesh_vertices[i] != 0) {
-            memcpy(animated_mesh_vertices[i],trevor_meshes[i].vertices,bytes);
-            sceKernelDcacheWritebackRange(animated_mesh_vertices[i],bytes);
+        const GtaMesh *mesh = &trevor_meshes[i];
+        for (batch = 0; batch < trevor_batch_count; ++batch)
+            if (trevor_batches[batch].texture == mesh->texture) break;
+        if (batch == trevor_batch_count) {
+            trevor_batches[batch].texture = mesh->texture;
+            ++trevor_batch_count;
+        }
+        trevor_mesh_batch[i] = batch;
+        trevor_mesh_offset[i] = trevor_batches[batch].vertex_count;
+        trevor_batches[batch].vertex_count += mesh->vertex_count;
+        animated_vertex_count += mesh->vertex_count;
+    }
+
+    if (animated_vertex_count != 0) {
+        animated_vertex_storage = (GtaVertex *)memalign(
+            16,sizeof(GtaVertex)*animated_vertex_count);
+        if (animated_vertex_storage != 0) {
+            for (batch = 0; batch < trevor_batch_count; ++batch) {
+                trevor_batches[batch].vertices = animated_vertex_storage + cursor;
+                cursor += trevor_batches[batch].vertex_count;
+            }
+        } else {
+            trevor_batch_count = 0;
         }
     }
     last_animation_time = -1.0f;
@@ -275,13 +293,12 @@ static void allocate_animation_buffers(void)
 
 static void release_animation_buffers(void)
 {
-    unsigned int i;
-    for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
-        if (animated_mesh_vertices[i] != 0) {
-            free(animated_mesh_vertices[i]);
-            animated_mesh_vertices[i] = 0;
-        }
+    if (animated_vertex_storage != 0) {
+        free(animated_vertex_storage);
+        animated_vertex_storage = 0;
     }
+    animated_vertex_count = 0;
+    trevor_batch_count = 0;
 }
 
 static void update_animated_meshes(const Player *player, float fps)
@@ -290,19 +307,20 @@ static void update_animated_meshes(const Player *player, float fps)
     float interval = fps >= 42.0f ? 0.033f : (fps >= 25.0f ? 0.050f : 0.067f);
     const float elapsed = player->animation_time - last_animation_time;
 
+    if (animated_vertex_storage == 0) return;
     if (last_animation_time >= 0.0f && elapsed >= 0.0f && elapsed < interval)
         return;
 
     for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
         const GtaMesh *mesh = &trevor_meshes[i];
-        GtaVertex *animated = animated_mesh_vertices[i];
-        if (animated == 0) continue;
+        GtaVertex *animated = trevor_batches[trevor_mesh_batch[i]].vertices +
+                             trevor_mesh_offset[i];
         animation_deform_vertices(mesh->vertices,animated,mesh->vertex_count,player);
-        sceKernelDcacheWritebackRange(animated,sizeof(GtaVertex)*mesh->vertex_count);
     }
+    sceKernelDcacheWritebackRange(animated_vertex_storage,
+                                  sizeof(GtaVertex)*animated_vertex_count);
     last_animation_time = player->animation_time;
 }
-
 static void draw_trevor(const Player *player, float fps)
 {
     unsigned int i;
@@ -315,8 +333,14 @@ static void draw_trevor(const Player *player, float fps)
     {
         ScePspFVector3 translation = {player->x,player->y,player->z};
         ScePspFVector3 scale = {1.0f,1.0f,1.0f};
+        ScePspFVector3 pivot = {0.0f,0.88f,0.0f};
+        ScePspFVector3 inverse_pivot = {0.0f,-0.88f,0.0f};
         sceGumTranslate(&translation);
         sceGumRotateY(player->yaw);
+        sceGumTranslate(&pivot);
+        if (player->body_pitch != 0.0f) sceGumRotateX(player->body_pitch);
+        if (player->body_roll != 0.0f) sceGumRotateZ(player->body_roll);
+        sceGumTranslate(&inverse_pivot);
         if (!player->grounded) {
             scale.y = 1.012f;
             scale.x = 0.996f;
@@ -333,25 +357,39 @@ static void draw_trevor(const Player *player, float fps)
     sceGuColor(0xFFFFFFFF);
     sceGuEnable(GU_LIGHTING);
 
-    for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
-        const GtaMesh *mesh = &trevor_meshes[i];
-        const GtaVertex *draw_vertices = mesh->vertices;
-        GtaVertex *animated = animated_mesh_vertices[i];
-        if (animated != 0) draw_vertices = animated;
-
-        if (mesh->texture != 0) {
-            sceGuEnable(GU_TEXTURE_2D);
-            sceGuTexImage(0,mesh->texture->width,mesh->texture->height,
-                          mesh->texture->width,mesh->texture->pixels);
-            sceGuTexFlush();
-        } else {
-            sceGuDisable(GU_TEXTURE_2D);
+    if (animated_vertex_storage != 0) {
+        for (i = 0; i < trevor_batch_count; ++i) {
+            const TrevorDrawBatch *batch = &trevor_batches[i];
+            if (batch->texture != 0) {
+                sceGuEnable(GU_TEXTURE_2D);
+                sceGuTexImage(0,batch->texture->width,batch->texture->height,
+                              batch->texture->width,batch->texture->pixels);
+                sceGuTexFlush();
+            } else {
+                sceGuDisable(GU_TEXTURE_2D);
+            }
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF|GU_NORMAL_32BITF|
+                            GU_VERTEX_32BITF|GU_TRANSFORM_3D,
+                            batch->vertex_count,0,batch->vertices);
         }
-
-        sceGumDrawArray(GU_TRIANGLES,
-                        GU_TEXTURE_32BITF|GU_NORMAL_32BITF|
-                        GU_VERTEX_32BITF|GU_TRANSFORM_3D,
-                        mesh->vertex_count,0,draw_vertices);
+    } else {
+        /* Allocation failure fallback: keep the immutable original model visible. */
+        for (i = 0; i < TREVOR_MESH_COUNT; ++i) {
+            const GtaMesh *mesh = &trevor_meshes[i];
+            if (mesh->texture != 0) {
+                sceGuEnable(GU_TEXTURE_2D);
+                sceGuTexImage(0,mesh->texture->width,mesh->texture->height,
+                              mesh->texture->width,mesh->texture->pixels);
+                sceGuTexFlush();
+            } else {
+                sceGuDisable(GU_TEXTURE_2D);
+            }
+            sceGumDrawArray(GU_TRIANGLES,
+                            GU_TEXTURE_32BITF|GU_NORMAL_32BITF|
+                            GU_VERTEX_32BITF|GU_TRANSFORM_3D,
+                            mesh->vertex_count,0,mesh->vertices);
+        }
     }
 
     sceGuDisable(GU_TEXTURE_2D);
@@ -579,11 +617,16 @@ static void draw_game_world(const Player *player, const GameState *game)
     if (!game->vehicle.occupied) {
         const float recoil = player->weapon_recoil;
         draw_static_model(weapon_meshes,WEAPON_MESH_COUNT,
-                          player->x + right_x * 0.22f + forward_x * 0.18f,
-                          player->y + 1.18f - recoil * 0.055f,
-                          player->z + right_z * 0.22f + forward_z * 0.18f,
-                          yaw - 1.57079632679f,player->aiming ? 0.035f : 0.0f,
-                          0.0f,0.78f,
+                          player->x + right_x * (0.22f + player->weapon_sway) +
+                          forward_x * 0.18f,
+                          player->y + 1.18f - recoil * 0.055f +
+                          sinf(player->gait_phase * 2.0f) *
+                          player->gait_blend * 0.012f,
+                          player->z + right_z * (0.22f + player->weapon_sway) +
+                          forward_z * 0.18f,
+                          yaw - 1.57079632679f,
+                          (player->aiming ? 0.035f : 0.0f) + recoil * 0.10f,
+                          -player->turn_lean * 0.35f,0.78f,
                           GU_COLOR(0.24f,0.25f,0.27f,1.0f));
     }
 }
@@ -818,7 +861,9 @@ void render_frame(const Player *player, const GameCamera *camera, const GameStat
     eye.y = camera->position_y;
     eye.z = camera->position_z;
     target.x = player->x + sinf(player->yaw)*0.10f;
-    target.y = player->y + 1.02f;
+    target.y = player->y +
+               (player->movement_state == PLAYER_STATE_FALLEN ? 0.52f :
+                (player->movement_state == PLAYER_STATE_GET_UP ? 0.76f : 1.02f));
     target.z = player->z + cosf(player->yaw)*0.10f;
 
     sceGuStart(GU_DIRECT,display_list);

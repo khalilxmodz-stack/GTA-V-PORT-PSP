@@ -71,5 +71,9 @@ typedef struct GameState {
 void gameplay_init(GameState *game);
 void gameplay_update(GameState *game, Player *player, GameCamera *camera,
                      const SceCtrlData *pad, float dt);
+/* Entry point for enemy projectile/melee damage when attackers are added. */
+void gameplay_player_hit(GameState *game, Player *player,
+                         float direction_x, float direction_z,
+                         float damage, float impulse);
 
 #endif

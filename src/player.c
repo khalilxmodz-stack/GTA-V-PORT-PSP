@@ -95,6 +95,7 @@ void player_init(Player *player)
     player->movement_state = PLAYER_STATE_IDLE;
     player->capsule.radius = 0.27f;
     player->capsule.height = 1.82f;
+    player->health = 100.0f;
 }
 
 void camera_init(GameCamera *camera)
@@ -182,13 +183,72 @@ static void update_camera(Player *player, GameCamera *camera,
     }
 }
 
+
+void player_apply_hit(Player *player, float direction_x, float direction_z,
+                      float impulse, float damage)
+{
+    float length;
+    float local_right, local_forward;
+
+    if (player == 0) return;
+    if (damage > 0.0f)
+        player->health = clampf(player->health - damage, 0.0f, 100.0f);
+
+    length = sqrtf(direction_x * direction_x + direction_z * direction_z);
+    if (length > 0.0001f) {
+        direction_x /= length;
+        direction_z /= length;
+    } else {
+        direction_x = -sinf(player->yaw);
+        direction_z = -cosf(player->yaw);
+    }
+
+    player->hit_direction_x = direction_x;
+    player->hit_direction_z = direction_z;
+    player->hit_reaction_strength = fmaxf(player->hit_reaction_strength,
+                                           clampf(impulse / 8.0f, 0.18f, 1.0f));
+    player->hit_reaction_timer = fmaxf(player->hit_reaction_timer,
+                                       damage > 0.0f ? 0.42f : 0.30f);
+
+    if (impulse > 0.0f) {
+        const float push = clampf(impulse * 0.15f, 0.0f, 2.6f);
+        player->vx += direction_x * push;
+        player->vz += direction_z * push;
+    }
+
+    if (impulse >= 6.0f && player->grounded &&
+        player->fall_timer <= 0.0f && player->getup_timer <= 0.0f) {
+        local_right = direction_x * cosf(player->yaw) -
+                      direction_z * sinf(player->yaw);
+        local_forward = direction_x * sinf(player->yaw) +
+                        direction_z * cosf(player->yaw);
+        player->body_pitch = clampf(-local_forward * 1.08f, -1.12f, 1.12f);
+        player->body_roll = clampf(local_right * 1.00f, -1.02f, 1.02f);
+        if (fabsf(player->body_pitch) + fabsf(player->body_roll) < 0.35f)
+            player->body_pitch = 0.58f;
+        player->fall_timer = clampf(0.72f + (impulse - 6.0f) * 0.055f,
+                                    0.72f, 1.22f);
+        player->ragdoll_blend = 1.0f;
+        player->grounded = 1;
+        player->vy = 0.0f;
+        player->landing_timer = 0.0f;
+        player->jump_buffer_time = 0.0f;
+    }
+}
+
 static void update_motion_state(Player *player, float input_amount,
                                 float horizontal_speed, int sprint_requested,
                                 int run_requested, float dt)
 {
     float speed_reference;
 
-    if (!player->grounded) {
+    if (player->fall_timer > 0.0f) {
+        player->movement_state = PLAYER_STATE_FALLEN;
+    } else if (player->getup_timer > 0.0f) {
+        player->movement_state = PLAYER_STATE_GET_UP;
+    } else if (player->hit_reaction_timer > 0.0f && player->grounded) {
+        player->movement_state = PLAYER_STATE_STAGGER;
+    } else if (!player->grounded) {
         player->movement_state = player->vy > 0.12f ?
                                  PLAYER_STATE_JUMP_RISE : PLAYER_STATE_JUMP_FALL;
     } else if (player->landing_timer > 0.0f) {
@@ -207,7 +267,10 @@ static void update_motion_state(Player *player, float input_amount,
                       (player->movement_state == PLAYER_STATE_RUN ? 3.7f : 2.2f);
 
     player->gait_blend = approach(player->gait_blend,
-                                  player->grounded && player->movement_state != PLAYER_STATE_LAND ?
+                                  player->grounded && player->movement_state != PLAYER_STATE_LAND &&
+                                  player->movement_state != PLAYER_STATE_STAGGER &&
+                                  player->movement_state != PLAYER_STATE_FALLEN &&
+                                  player->movement_state != PLAYER_STATE_GET_UP ?
                                   clampf(horizontal_speed / speed_reference, 0.0f, 1.0f) : 0.0f,
                                   8.5f, dt);
     player->run_blend = approach(player->run_blend,
@@ -256,6 +319,55 @@ void player_update(Player *player, GameCamera *camera,
     dt = clampf(dt, 0.0f, 0.05f);
     pressed = pad->Buttons & ~player->previous_buttons;
     was_grounded = player->grounded;
+
+    /* The capsule remains stable while the rendered body falls and recovers. */
+    if (player->fall_timer > 0.0f) {
+        player->fall_timer = fmaxf(0.0f, player->fall_timer - dt);
+        if (player->fall_timer <= 0.0f) player->getup_timer = 0.78f;
+        player->ragdoll_blend = approach(player->ragdoll_blend, 1.0f, 10.0f, dt);
+        player->vx *= expf(-2.8f * dt);
+        player->vz *= expf(-2.8f * dt);
+        player->x += player->vx * dt;
+        player->z += player->vz * dt;
+        player->y = GROUND_Y;
+        player->vy = 0.0f;
+        player->grounded = 1;
+        player->gait_blend = approach(player->gait_blend, 0.0f, 12.0f, dt);
+        player->run_blend = approach(player->run_blend, 0.0f, 10.0f, dt);
+        player->sprint_blend = approach(player->sprint_blend, 0.0f, 10.0f, dt);
+        player->hit_reaction_timer = fmaxf(0.0f, player->hit_reaction_timer - dt);
+        player->animation_time += dt;
+        player->movement_state = PLAYER_STATE_FALLEN;
+        update_camera(player, camera, pad, vector_length(player->vx, player->vz), dt);
+        player->previous_buttons = pad->Buttons;
+        return;
+    }
+
+    if (player->getup_timer > 0.0f) {
+        player->getup_timer = fmaxf(0.0f, player->getup_timer - dt);
+        player->body_pitch = approach(player->body_pitch, 0.0f, 2.7f, dt);
+        player->body_roll = approach(player->body_roll, 0.0f, 2.7f, dt);
+        player->ragdoll_blend = approach(player->ragdoll_blend, 0.0f, 2.4f, dt);
+        player->vx *= expf(-4.0f * dt);
+        player->vz *= expf(-4.0f * dt);
+        player->x += player->vx * dt;
+        player->z += player->vz * dt;
+        player->y = GROUND_Y;
+        player->vy = 0.0f;
+        player->grounded = 1;
+        player->gait_blend = approach(player->gait_blend, 0.0f, 10.0f, dt);
+        player->run_blend = approach(player->run_blend, 0.0f, 10.0f, dt);
+        player->sprint_blend = approach(player->sprint_blend, 0.0f, 10.0f, dt);
+        player->animation_time += dt;
+        player->movement_state = PLAYER_STATE_GET_UP;
+        if (player->getup_timer <= 0.0f) {
+            player->ragdoll_blend = 0.0f;
+            player->body_pitch = player->body_roll = 0.0f;
+        }
+        update_camera(player, camera, pad, vector_length(player->vx, player->vz), dt);
+        player->previous_buttons = pad->Buttons;
+        return;
+    }
 
     if (!(pad->Buttons & PSP_CTRL_SELECT)) {
         if (!player->aiming) {
@@ -373,12 +485,18 @@ void player_update(Player *player, GameCamera *camera,
             player->vx *= retain;
             player->vz *= retain;
         }
+        if (impact_speed > 10.5f)
+            player_apply_hit(player, -sinf(player->yaw), -cosf(player->yaw),
+                             impact_speed * 0.62f, 0.0f);
     } else if (player->grounded && player->landing_timer > 0.0f) {
         player->landing_timer = fmaxf(0.0f, player->landing_timer - dt);
     }
     player->landing_impact = approach(player->landing_impact, 0.0f, 2.6f, dt);
 
     horizontal_speed = vector_length(player->vx, player->vz);
+    player->hit_reaction_timer = fmaxf(0.0f, player->hit_reaction_timer - dt);
+    player->hit_reaction_strength = approach(player->hit_reaction_strength,
+                                              0.0f, 3.5f, dt);
     if (player->aiming) {
         player->yaw += angle_delta(player->yaw, camera->yaw) *
                        (1.0f - expf(-14.0f * dt));
@@ -388,6 +506,25 @@ void player_update(Player *player, GameCamera *camera,
                        (1.0f - expf(-11.0f * dt));
     }
 
+    {
+        const float local_side = player->vx * cosf(player->yaw) -
+                                 player->vz * sinf(player->yaw);
+        const float local_forward = player->vx * sinf(player->yaw) +
+                                    player->vz * cosf(player->yaw);
+        player->move_lean = approach(player->move_lean,
+                                     clampf(-local_side * 0.040f, -0.20f, 0.20f),
+                                     7.5f, dt);
+        player->turn_lean = approach(player->turn_lean,
+                                     clampf(angle_delta(player->yaw,
+                                                       camera->yaw) * 0.10f,
+                                            -0.12f, 0.12f),
+                                     6.0f, dt);
+        player->weapon_sway = approach(player->weapon_sway,
+                                       player->aiming ? 0.0f :
+                                       clampf(local_side * 0.012f, -0.035f, 0.035f),
+                                       5.0f, dt);
+        (void)local_forward;
+    }
     update_motion_state(player, input_length, horizontal_speed,
                         sprint_requested, run_requested, dt);
     update_camera(player, camera, pad, horizontal_speed, dt);
